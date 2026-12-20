@@ -230,11 +230,11 @@ public class CarWidget extends AppWidgetProvider {
      */
     static android.graphics.Bitmap battery(Context c, int pct, boolean charging) {
         float d = c.getResources().getDisplayMetrics().density;
-        int w = Math.round(38 * d), h = Math.round(17 * d);
+        int w = Math.round(36 * d), h = Math.round(13 * d);
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas cv = new android.graphics.Canvas(b);
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        float nubW = 2.5f * d, gap = 1.2f * d, r = 3.5f * d;
+        float nubW = 2.2f * d, gap = 1.1f * d, r = 3f * d;
         android.graphics.RectF body = new android.graphics.RectF(0, 0, w - nubW - gap, h);
         p.setColor(0xFF3A3C40);
         cv.drawRoundRect(body, r, r, p);
@@ -251,7 +251,7 @@ public class CarWidget extends AppWidgetProvider {
         }
         String t = pct >= 0 ? pct + "%" : "--";
         android.graphics.Paint tp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        tp.setTextSize(10.5f * d);
+        tp.setTextSize(9f * d);
         tp.setFakeBoldText(true);
         tp.setTextAlign(android.graphics.Paint.Align.CENTER);
         float tx = body.centerX(), ty = body.centerY() - (tp.descent() + tp.ascent()) / 2;
