@@ -166,7 +166,8 @@ public class CarWidget extends AppWidgetProvider {
         icon(v, R.id.i_sentry, sentry < 0 ? null : sentry == 1, false, "Sentry Mode " + (sentry == 1 ? "on" : "off"));
         if (sentry == 1) v.setInt(R.id.i_sentry, "setColorFilter", RED); // Sentry on: red, like the car
         v.setImageViewResource(R.id.i_lock, has && !locked ? R.drawable.ic_w_unlock : R.drawable.ic_w_lock);
-        icon(v, R.id.i_lock, has ? locked : null, WidgetJob.UNLOCK.equals(confirm), locked ? "Locked" : "Unlocked");
+        // Lock: white when UNLOCKED (needs attention), grey when locked.
+        icon(v, R.id.i_lock, has ? !locked : null, WidgetJob.UNLOCK.equals(confirm), locked ? "Locked" : "Unlocked");
         icon(v, R.id.i_frunk, has ? CarState.isOpen(s.getInt("frunk", 0)) : null, WidgetJob.FRUNK_OPEN.equals(confirm),
                 "Frunk " + (CarState.isOpen(s.getInt("frunk", 0)) ? "open" : "closed"));
         icon(v, R.id.i_trunk, has ? CarState.isOpen(s.getInt("trunk", 0)) : null, WidgetJob.TRUNK_OPEN.equals(confirm),
