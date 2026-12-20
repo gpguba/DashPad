@@ -28,7 +28,7 @@ public class CarWidget extends AppWidgetProvider {
     static final String A_REFRESH = "com.gerf.dashpad.W_REFRESH", A_LOCK = "com.gerf.dashpad.W_LOCK",
             A_TRUNK = "com.gerf.dashpad.W_TRUNK", A_FRUNK = "com.gerf.dashpad.W_FRUNK",
             A_PORT = "com.gerf.dashpad.W_PORT", A_SENTRY = "com.gerf.dashpad.W_SENTRY";
-    static final int WHITE = 0xFFFFFFFF, GREY = 0xFF8A8D93, FAINT = 0xFF4A4D53;
+    static final int WHITE = 0xFFFFFFFF, GREY = 0xFF8A8D93, FAINT = 0xFF4A4D53, RED = 0xFFE82127;
     private static final long CONFIRM_MS = 4000;
     private static final Handler main = new Handler(Looper.getMainLooper());
 
@@ -73,8 +73,7 @@ public class CarWidget extends AppWidgetProvider {
                 else start(c, WidgetJob.PORT_OPEN, "Opening port…");
                 break;
             case A_SENTRY:
-                if (CarStatus.p(c).getInt("sentry", -1) == 1) start(c, WidgetJob.SENTRY_OFF, "Sentry off…");
-                else start(c, WidgetJob.SENTRY_ON, "Sentry on…");
+                start(c, WidgetJob.SENTRY_TOGGLE, "Sentry…");
                 break;
             default:
                 break;
@@ -165,6 +164,7 @@ public class CarWidget extends AppWidgetProvider {
         icon(v, R.id.i_port, has ? CarState.isOpen(s.getInt("chargePort", 0)) : null, false,
                 "Charge port " + (CarState.isOpen(s.getInt("chargePort", 0)) ? "open" : "closed"));
         icon(v, R.id.i_sentry, sentry < 0 ? null : sentry == 1, false, "Sentry Mode " + (sentry == 1 ? "on" : "off"));
+        if (sentry == 1) v.setInt(R.id.i_sentry, "setColorFilter", RED); // Sentry on: red, like the car
         v.setImageViewResource(R.id.i_lock, has && !locked ? R.drawable.ic_w_unlock : R.drawable.ic_w_lock);
         icon(v, R.id.i_lock, has ? locked : null, WidgetJob.UNLOCK.equals(confirm), locked ? "Locked" : "Unlocked");
         icon(v, R.id.i_frunk, has ? CarState.isOpen(s.getInt("frunk", 0)) : null, WidgetJob.FRUNK_OPEN.equals(confirm),

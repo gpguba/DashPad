@@ -59,7 +59,7 @@ public class TestCar {
         // Widget status: body state from unsigned VCSEC, battery from infotainment.
         CarState.Body b0 = body(c);
         check("status: unlocked after unlock, trunk + frunk open", b0 != null && b0.lock == CarState.UNLOCKED
-                && CarState.isOpen(b0.trunk) && CarState.isOpen(b0.frunk) && b0.sleep == CarState.AWAKE);
+                && CarState.isOpen(b0.trunk) && CarState.isOpen(b0.frunk) && b0.sleep == CarState.SLEEP_UNKNOWN);
         vcsec(c, "lock (widget)", Cmd.rke(Cmd.RKE_LOCK), true);
         vcsec(c, "close trunk (widget)", Cmd.trunkClose(), true);
         CarState.Body b1 = body(c);
@@ -72,6 +72,10 @@ public class TestCar {
         check("sentry starts off", ch != null && ch.sentry == 0);
         info(c, "sentry on", Cmd.sentry(true), true);
         check("sentry now on", charge(c).sentry == 1);
+        CarState.Charge sOnly = charge(c, CarState.closuresRequest());
+        check("closures-only request: sentry on, no battery", sOnly != null && sOnly.sentry == 1 && sOnly.battery == -1);
+        CarState.Charge bOnly = charge(c, CarState.chargeOnlyRequest());
+        check("charge-only request: battery, sentry unknown", bOnly != null && bOnly.battery == 78 && bOnly.sentry == -1);
         info(c, "sentry off", Cmd.sentry(false), true);
         check("sentry off again", charge(c).sentry == 0);
 
@@ -118,9 +122,13 @@ public class TestCar {
     }
 
     static CarState.Charge charge(Client c) throws Exception {
+        return charge(c, CarState.chargeRequest());
+    }
+
+    static CarState.Charge charge(Client c, byte[] req) throws Exception {
         CountDownLatch l = new CountDownLatch(1);
         CarState.Charge[] out = {null};
-        c.request(Client.INFOTAINMENT, CarState.chargeRequest(), "charge state", true, (ok, msg, payload) -> {
+        c.request(Client.INFOTAINMENT, req, "charge state", true, (ok, msg, payload) -> {
             out[0] = ok ? CarState.charge(payload) : null;
             l.countDown();
         });

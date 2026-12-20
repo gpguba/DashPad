@@ -379,36 +379,52 @@ final class Car {
                 (ok, msg) -> r.done(false, msg, null));
     }
 
-    /** Battery etc. Needs the car awake: wakes it only if {@code wake}. */
-    void chargeState(boolean wake, Client.Reply r) {
+    static final int NO_WAKE = 0, WAKE_IF_NEEDED = 1, WAKE_FIRST = 2;
+
+    /**
+     * Infotainment data request (vehicle data). NO_WAKE: ask once. WAKE_IF_NEEDED: ask, and if the
+     * screen doesn't answer, wake the car and ask again. WAKE_FIRST: wake, then ask.
+     */
+    void infoRequest(byte[] req, String label, int wake, Client.Reply r) {
         connect(() -> {
             Client c = client;
             if (c == null) {
                 r.done(false, "Disconnected", null);
                 return;
             }
-            byte[] req = com.gerf.dashpad.tesla.CarState.chargeRequest();
-            if (!wake) {
-                c.request(Client.INFOTAINMENT, req, "charge state", true,
-                        (ok, msg, p) -> main.post(() -> r.done(ok, msg, p)));
+            if (wake == WAKE_FIRST && !infoReady) {
+                wakeThenRequest(req, label, r);
                 return;
             }
-            c.send(Client.VCSEC, Cmd.rke(Cmd.RKE_WAKE), "wake", (ok, msg) -> {
-                if (!ok) main.post(() -> r.done(false, msg, null));
-                else main.post(() -> chargeRetry(req, r, 5));
-            });
+            c.request(Client.INFOTAINMENT, req, label, true, (ok, msg, p) -> main.post(() -> {
+                if (!ok && wake != NO_WAKE && asleep(msg)) wakeThenRequest(req, label, r);
+                else r.done(ok, msg, p);
+            }));
         }, (ok, msg) -> r.done(false, msg, null));
     }
 
-    private void chargeRetry(byte[] req, Client.Reply r, int left) {
+    private void wakeThenRequest(byte[] req, String label, Client.Reply r) {
         Client c = client;
         if (c == null) {
             r.done(false, "Disconnected", null);
             return;
         }
-        c.request(Client.INFOTAINMENT, req, "charge state", true, (ok, msg, p) -> main.post(() -> {
+        AppLog.add("car", "waking the car to read " + label);
+        c.send(Client.VCSEC, Cmd.rke(Cmd.RKE_WAKE), "wake", (ok, msg) -> {
+            if (!ok) main.post(() -> r.done(false, msg, null));
+            else main.post(() -> requestRetry(req, label, r, 5));
+        });
+    }
+
+    private void requestRetry(byte[] req, String label, Client.Reply r, int left) {
+        Client c = client;
+        if (c == null) {
+            r.done(false, "Disconnected", null);
+            return;
+        }
+        c.request(Client.INFOTAINMENT, req, label, true, (ok, msg, p) -> main.post(() -> {
             if (ok || left <= 1 || !asleep(msg)) r.done(ok, msg, p);
-            else main.postDelayed(() -> chargeRetry(req, r, left - 1), 1500);
+            else main.postDelayed(() -> requestRetry(req, label, r, left - 1), 1500);
         }));
     }
 

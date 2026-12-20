@@ -18,9 +18,10 @@ import com.gerf.dashpad.tesla.Cmd;
 public class WidgetJob extends JobService {
     static final String RENDER = "render", REFRESH = "refresh", POLL = "poll", LOCK = "lock", UNLOCK = "unlock",
             TRUNK_OPEN = "trunk_open", TRUNK_CLOSE = "trunk_close", FRUNK_OPEN = "frunk_open",
-            PORT_OPEN = "port_open", PORT_CLOSE = "port_close", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off";
+            PORT_OPEN = "port_open", PORT_CLOSE = "port_close", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off",
+            SENTRY_TOGGLE = "sentry_toggle";
     private static final String[] ALL = {REFRESH, POLL, LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, FRUNK_OPEN,
-            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF};
+            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF, SENTRY_TOGGLE};
     private static final int POLL_ID = 4100, RENDER_ID = 4101, RUN_BASE = 4200;
     private static final long POLL_MS = 30 * 60_000;
 
@@ -123,6 +124,9 @@ public class WidgetJob extends JobService {
             case PORT_CLOSE:
                 car.chargePort(Car.CP_CLOSE, null, after);
                 break;
+            case SENTRY_TOGGLE:
+                toggleSentry(c, car, params);
+                break;
             case SENTRY_ON:
                 car.send(Client.INFOTAINMENT, Cmd.sentry(true), "sentry on", after);
                 break;
@@ -133,6 +137,34 @@ public class WidgetJob extends JobService {
                 return false;
         }
         return true;
+    }
+
+    /**
+     * Sentry needs the screen awake anyway, so read its real state first (waking if needed),
+     * flip it, then read it back. If the car won't report it, flip what DashPad last sent.
+     */
+    private void toggleSentry(Context c, Car car, JobParameters params) {
+        CarStatus.readInfo(c, car, Car.WAKE_IF_NEEDED, got -> {
+            android.content.SharedPreferences s = CarStatus.p(c);
+            boolean fresh = System.currentTimeMillis() - s.getLong("sentryAt", 0) < 60_000;
+            int cur = fresh ? s.getInt("sentry", -1) : s.getInt("sentryLastSent", 0);
+            boolean on = cur != 1;
+            AppLog.add("widget", "sentry is " + (fresh ? (cur == 1 ? "on" : "off") : "unknown (last sent "
+                    + cur + ")") + ", turning it " + (on ? "on" : "off"));
+            CarStatus.setBusy(c, on ? "Sentry on…" : "Sentry off…");
+            CarWidget.updateAll(c);
+            car.send(Client.INFOTAINMENT, Cmd.sentry(on), on ? "sentry on" : "sentry off", (Car.Quiet) (ok, msg) -> {
+                if (ok) {
+                    s.edit().putInt("sentryLastSent", on ? 1 : 0).putInt("sentry", on ? 1 : 0)
+                            .putLong("sentryAt", System.currentTimeMillis()).apply();
+                }
+                CarStatus.setMessage(c, ok, ok ? (on ? "Sentry on ✓" : "Sentry off ✓") : msg);
+                CarWidget.updateAll(c);
+                // Give the car a moment to switch, then read everything back.
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
+                        CarStatus.refresh(c, false, false, (ok2, m2) -> finish(car, params)), 2000);
+            });
+        });
     }
 
     /** Let go of the car's BLE link unless the app is on screen using it. */

@@ -70,7 +70,20 @@ public final class CarState {
 
     /** CarServer.Action asking for charge state and closures state (for Sentry Mode). */
     public static byte[] chargeRequest() {
-        Pb.W gvd = Pb.w().msg(2, Pb.w()).msg(8, Pb.w());
+        return vehicleData(Pb.w().msg(2, Pb.w()).msg(8, Pb.w()));
+    }
+
+    /** Charge state only (fallback if the car won't answer the combined request). */
+    public static byte[] chargeOnlyRequest() {
+        return vehicleData(Pb.w().msg(2, Pb.w()));
+    }
+
+    /** Closures state only: Sentry Mode (fallback). */
+    public static byte[] closuresRequest() {
+        return vehicleData(Pb.w().msg(8, Pb.w()));
+    }
+
+    private static byte[] vehicleData(Pb.W gvd) {
         return Pb.w().msg(2, Pb.w().msg(1, gvd)).toBytes();
     }
 
@@ -79,16 +92,18 @@ public final class CarState {
         if (response == null) return null;
         try {
             Pb.R vd = Pb.parse(response).msg(2);
-            Pb.R cs = vd == null ? null : vd.msg(3);
-            if (cs == null) return null;
+            if (vd == null) return null;
+            Pb.R cs = vd.msg(3);
             Charge c = new Charge();
             Pb.R closures = vd.msg(9);
             Pb.R sentry = closures == null ? null : closures.msg(19);
             if (sentry != null) c.sentry = sentry.has(1) ? 0 : 1; // Off, else Idle/Armed/Aware/Panic/Quiet
-            if (cs.has(114)) c.battery = (int) cs.u(114);
-            Pb.R st = cs.msg(1);
-            c.charging = st != null && (st.has(5) || st.has(4)); // Charging or Starting
-            if (cs.has(111)) c.rangeMiles = Float.intBitsToFloat((int) cs.u(111));
+            if (cs != null) {
+                if (cs.has(114)) c.battery = (int) cs.u(114);
+                Pb.R st = cs.msg(1);
+                c.charging = st != null && (st.has(5) || st.has(4)); // Charging or Starting
+                if (cs.has(111)) c.rangeMiles = Float.intBitsToFloat((int) cs.u(111));
+            }
             return c;
         } catch (Exception e) {
             return null;

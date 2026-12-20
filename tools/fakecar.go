@@ -205,7 +205,8 @@ func (c *car) handle(buf []byte) {
 		b, _ := proto.Marshal(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_VehicleStatus{VehicleStatus: &vcsec.VehicleStatus{
 			ClosureStatuses:    &vcsec.ClosureStatuses{ChargePort: port, RearTrunk: cl(c.trunkOpen), FrontTrunk: cl(c.frunkOpen)},
 			VehicleLockState:   lock,
-			VehicleSleepStatus: vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE,
+			// Real cars have been seen reporting sleep status as UNKNOWN (0) while awake.
+			VehicleSleepStatus: vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_UNKNOWN,
 		}}})
 		reply.Payload = &universal.RoutableMessage_ProtobufMessageAsBytes{ProtobufMessageAsBytes: b}
 		c.send(reply)
@@ -254,13 +255,14 @@ func (c *car) handle(buf []byte) {
 		}
 		fmt.Printf("RX OK infotainment flags=%d: %s\n", m.GetFlags(), prototext.Format(&a))
 		resp := &carserver.Response{ActionStatus: &carserver.ActionStatus{Result: carserver.OperationStatus_E_OPERATIONSTATUS_OK}}
-		if gvd := a.GetVehicleAction().GetGetVehicleData(); gvd != nil && gvd.GetGetChargeState() != nil && gvd.GetGetMediaState() == nil {
-			vd := &carserver.VehicleData{
-				ChargeState: &carserver.ChargeState{
+		if gvd := a.GetVehicleAction().GetGetVehicleData(); gvd != nil && gvd.GetGetMediaState() == nil {
+			vd := &carserver.VehicleData{}
+			if gvd.GetGetChargeState() != nil {
+				vd.ChargeState = &carserver.ChargeState{
 					ChargingState:        &carserver.ChargeState_ChargingState{Type: &carserver.ChargeState_ChargingState_Charging{Charging: &carserver.Void{}}},
 					OptionalBatteryLevel: &carserver.ChargeState_BatteryLevel{BatteryLevel: 78},
 					OptionalBatteryRange: &carserver.ChargeState_BatteryRange{BatteryRange: 256.3},
-				},
+				}
 			}
 			if gvd.GetGetClosuresState() != nil {
 				st := &carserver.ClosuresState_SentryModeState{Type: &carserver.ClosuresState_SentryModeState_Off{Off: &carserver.Void{}}}
