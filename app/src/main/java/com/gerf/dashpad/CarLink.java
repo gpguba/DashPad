@@ -59,6 +59,8 @@ final class CarLink {
     private int blockLength = 20;
     private boolean writing, ready;
     private String wantName;
+    private BluetoothDevice device;
+    private int attempts;
 
     CarLink(Context ctx, Listener l) {
         this.ctx = ctx.getApplicationContext();
@@ -115,7 +117,13 @@ final class CarLink {
                 }
             };
             ScanSettings s = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
-            scanner.startScan(null, s, scanCb);
+            try {
+                scanner.startScan(null, s, scanCb);
+            } catch (SecurityException e) {
+                scanCb = null;
+                state("Allow Nearby devices and Location so DashPad can find the car", false);
+                return;
+            }
             h.postDelayed(scanTimeout, SCAN_MS);
         });
     }
@@ -140,7 +148,13 @@ final class CarLink {
 
     private void open(BluetoothDevice d) {
         state("Connecting…", false);
-        gatt = d.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE);
+        device = d;
+        attempts++;
+        try {
+            gatt = d.connectGatt(ctx, false, cb, BluetoothDevice.TRANSPORT_LE);
+        } catch (SecurityException e) {
+            state("Allow Nearby devices so DashPad can connect", false);
+        }
     }
 
     private final BluetoothGattCallback cb = new BluetoothGattCallback() {
@@ -153,6 +167,17 @@ final class CarLink {
                     if (!g.requestMtu(517)) g.discoverServices();
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     AppLog.add("ble", "disconnected (status " + status + ")");
+                    if (!ready && attempts < 2 && device != null && gatt != null) {
+                        // Android often fails the first LE connection (status 133): try once more.
+                        try {
+                            gatt.close();
+                        } catch (Exception ignored) {
+                        }
+                        gatt = null;
+                        BluetoothDevice d = device;
+                        h.postDelayed(() -> open(d), 600);
+                        return;
+                    }
                     drop("Disconnected");
                 }
             });

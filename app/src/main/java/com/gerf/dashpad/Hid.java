@@ -9,6 +9,7 @@ final class Hid {
 
     static final int MODE_TOUCHPAD = 0, MODE_TABLET = 1, MODE_TOUCHSCREEN = 2, MODE_GAMEPAD = 3;
     static final String[] MODE_NAMES = {"Touchpad", "Tablet", "Touch screen", "Gamepad"};
+    static final String[] CHIP_NAMES = {"Touchpad", "Tablet", "Touch", "Gamepad"};
     static final String[] MODE_HELP = {
             "Mouse + keyboard. Slide to move the pointer, tap to click. Most likely to work.",
             "Absolute pointer: the pad is the car's screen. Slide to point, tap to click.",

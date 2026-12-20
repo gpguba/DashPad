@@ -76,8 +76,10 @@ final class TouchpadPage extends LinearLayout implements HidPad.Listener {
         LinearLayout chips = Ui.row(a);
         for (int i = 0; i < 4; i++) {
             final int m = i;
-            modeChips[i] = Ui.button(a, Hid.MODE_NAMES[i], Ui.CARD2, v -> chooseMode(m));
+            modeChips[i] = Ui.button(a, Hid.CHIP_NAMES[i], Ui.CARD2, v -> chooseMode(m));
             modeChips[i].setTextSize(13);
+            modeChips[i].setSingleLine(true);
+            modeChips[i].setPadding(0, 0, 0, 0);
             LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(a, 40), 1);
             if (i > 0) lp.leftMargin = Ui.dp(a, 6);
             chips.addView(modeChips[i], lp);

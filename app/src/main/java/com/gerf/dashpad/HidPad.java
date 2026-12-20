@@ -91,6 +91,11 @@ final class HidPad {
 
     /** Gets the HID profile and registers in the saved mode. Safe to call repeatedly. */
     void start() {
+        if (ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            changed("Allow Nearby devices so DashPad can use Bluetooth");
+            return;
+        }
         BluetoothAdapter a = adapter();
         if (a == null) {
             changed("This phone has no Bluetooth");
@@ -151,7 +156,12 @@ final class HidPad {
         BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(name, "DashPad car controller",
                 "DashPad", subclass, Hid.descriptor(mode));
         registering = true;
-        boolean ok = hid.registerApp(sdp, null, null, onMain, callback);
+        boolean ok;
+        try {
+            ok = hid.registerApp(sdp, null, null, onMain, callback);
+        } catch (SecurityException e) {
+            ok = false;
+        }
         AppLog.add("hid", "register " + name + " -> " + ok);
         if (!ok) {
             registering = false;
@@ -314,7 +324,11 @@ final class HidPad {
     boolean send(int id, byte[] report) {
         BluetoothDevice h = host;
         if (hid == null || h == null) return false;
-        return hid.sendReport(h, id, report);
+        try {
+            return hid.sendReport(h, id, report);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     void key(int usageWithMods) {
