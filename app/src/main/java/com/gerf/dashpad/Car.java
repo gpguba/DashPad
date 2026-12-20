@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.gerf.dashpad.tesla.Client;
+import com.gerf.dashpad.tesla.Cmd;
 import com.gerf.dashpad.tesla.EcdhKey;
 
 import java.util.ArrayList;
@@ -13,7 +14,10 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
-/** The Remote tab's engine: one BLE link + one protocol client, kept for the app's lifetime. */
+/**
+ * The Remote tab's engine (also used by Home screen shortcuts): one BLE link + one protocol
+ * client, shared by the whole app. Callbacks arrive on the main thread.
+ */
 final class Car {
     interface Listener {
         void onCarState();
@@ -21,6 +25,14 @@ final class Car {
         /** Something the car reported on its own (e.g. add-key progress). */
         default void onNotice(boolean ok, String message) {}
     }
+
+    /** Step-by-step progress for a longer action (shortcuts show it). */
+    interface Progress {
+        void step(String s);
+    }
+
+    static final int CP_TOGGLE = 0, CP_OPEN = 1, CP_CLOSE = 2;
+    private static final long IDLE_MS = 3 * 60_000; // drop the BLE link after this long unused
 
     private static Car instance;
 
@@ -34,11 +46,18 @@ final class Car {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledExecutorService ex = Executors.newSingleThreadScheduledExecutor();
     private final List<Listener> listeners = new ArrayList<>();
+    private final List<Runnable> onUp = new ArrayList<>();
+    private final List<Client.Result> onDown = new ArrayList<>();
     private CarLink link;
     private Client client;
     String linkState = "Not connected";
     boolean linkUp, vcsecReady, infoReady;
-    private Runnable afterConnect;
+    private final Runnable idle = () -> {
+        if (linkUp) {
+            AppLog.add("car", "idle, disconnecting");
+            disconnect();
+        }
+    };
 
     private Car(Context ctx) {
         this.ctx = ctx;
@@ -84,47 +103,39 @@ final class Car {
         return linkUp;
     }
 
-    /** Connects (if needed) and then runs {@code then} on the main thread. */
-    void connect(Runnable then) {
+    private void touch() {
+        main.removeCallbacks(idle);
+        main.postDelayed(idle, IDLE_MS);
+    }
+
+    /** Connects if needed, then runs {@code then}; {@code fail} gets the reason if it can't. */
+    private void connect(Runnable then, Client.Result fail) {
         String vin = vin();
         if (!validVin(vin)) {
             linkState = "Enter the car's VIN first";
             changed();
+            post(fail, false, "Enter and save the car's VIN in DashPad first.");
             return;
         }
+        touch();
         if (linkUp) {
-            if (then != null) main.post(then);
+            main.post(then);
             return;
         }
-        afterConnect = then;
+        onUp.add(then);
+        onDown.add(fail);
         if (link != null) return; // already trying
         EcdhKey key = key();
         link = new CarLink(ctx, new CarLink.Listener() {
             @Override
             public void onState(String state, boolean connected) {
-                main.post(() -> {
-                    linkState = state;
-                    boolean was = linkUp;
-                    linkUp = connected;
-                    if (connected && !was) {
-                        Runnable r = afterConnect;
-                        afterConnect = null;
-                        if (r != null) r.run();
-                    }
-                    if (!connected) {
-                        if (client != null) client.reset("Bluetooth link dropped");
-                        if (!state.startsWith("Looking") && !state.startsWith("Connecting")) {
-                            link = null;
-                            afterConnect = null;
-                        }
-                    }
-                    changed();
-                });
+                main.post(() -> linkState(state, connected));
             }
 
             @Override
             public void onMessage(byte[] message) {
-                if (client != null) client.onMessage(message);
+                Client c = client;
+                if (c != null) c.onMessage(message);
             }
         });
         client = new Client(key, vin, msg -> {
@@ -160,13 +171,44 @@ final class Car {
         changed();
     }
 
+    private void linkState(String state, boolean connected) {
+        linkState = state;
+        boolean was = linkUp;
+        linkUp = connected;
+        if (connected && !was) {
+            List<Runnable> run = new ArrayList<>(onUp);
+            onUp.clear();
+            onDown.clear();
+            for (Runnable r : run) r.run();
+        }
+        if (!connected) {
+            if (client != null) client.reset("Bluetooth link dropped");
+            boolean trying = state.startsWith("Looking") || state.startsWith("Connecting");
+            if (!trying) {
+                link = null;
+                vcsecReady = infoReady = false;
+                List<Client.Result> fails = new ArrayList<>(onDown);
+                onUp.clear();
+                onDown.clear();
+                for (Client.Result f : fails) post(f, false, state);
+            }
+        }
+        changed();
+    }
+
     void disconnect() {
-        if (link != null) link.close();
+        main.removeCallbacks(idle);
+        CarLink l = link;
         link = null;
+        if (l != null) l.close();
         if (client != null) client.close();
         client = null;
         linkUp = vcsecReady = infoReady = false;
         linkState = "Not connected";
+        List<Client.Result> fails = new ArrayList<>(onDown);
+        onUp.clear();
+        onDown.clear();
+        for (Client.Result f : fails) post(f, false, "Disconnected");
         changed();
     }
 
@@ -178,19 +220,135 @@ final class Car {
                 return;
             }
             client.handshake(Client.INFOTAINMENT, (ok2, msg2) -> post(r, ok2,
-                    ok2 ? "This phone is a key for the car" : "Security OK, infotainment: " + msg2));
-        }));
+                    ok2 ? "DashPad is a key for the car" : "Security OK, infotainment: " + msg2));
+        }), r);
     }
 
     void addKey(Client.Result r) {
-        connect(() -> client.sendAddKeyRequest(com.gerf.dashpad.tesla.Cmd.ROLE_DRIVER, (ok, msg) -> post(r, ok, msg)));
+        connect(() -> client.sendAddKeyRequest(Cmd.ROLE_DRIVER, (ok, msg) -> post(r, ok, msg)), r);
     }
 
     void send(int domain, byte[] payload, String label, Client.Result r) {
-        connect(() -> client.send(domain, payload, label, (ok, msg) -> post(r, ok, msg)));
+        send(domain, payload, label, null, r);
+    }
+
+    void send(int domain, byte[] payload, String label, Progress pr, Client.Result r) {
+        if (domain == Client.INFOTAINMENT) {
+            connect(() -> sendInfo(payload, label, pr, r, true), r);
+        } else {
+            connect(() -> client.send(domain, payload, label, (ok, msg) -> post(r, ok, msg)), r);
+        }
+    }
+
+    /**
+     * Infotainment commands need the screen awake. If it doesn't answer, wake the car through
+     * VCSEC (always listening) and try again while it boots.
+     */
+    private void sendInfo(byte[] payload, String label, Progress pr, Client.Result r, boolean firstTry) {
+        Client c = client;
+        if (c == null) {
+            post(r, false, "Disconnected");
+            return;
+        }
+        if (firstTry && !infoReady) {
+            wakeThenSend(payload, label, pr, r);
+            return;
+        }
+        c.send(Client.INFOTAINMENT, payload, label, (ok, msg) -> {
+            if (ok || !asleep(msg)) post(r, ok, msg);
+            else main.post(() -> wakeThenSend(payload, label, pr, r));
+        });
+    }
+
+    private void wakeThenSend(byte[] payload, String label, Progress pr, Client.Result r) {
+        Client c = client;
+        if (c == null) {
+            post(r, false, "Disconnected");
+            return;
+        }
+        step(pr, "Waking the car…");
+        c.send(Client.VCSEC, Cmd.rke(Cmd.RKE_WAKE), "wake", (ok, msg) -> {
+            if (!ok) post(r, false, msg);
+            else main.post(() -> retrySend(payload, label, pr, r, 4));
+        });
+    }
+
+    private void retrySend(byte[] payload, String label, Progress pr, Client.Result r, int left) {
+        Client c = client;
+        if (c == null) {
+            post(r, false, "Disconnected");
+            return;
+        }
+        step(pr, "Sending " + label + "…");
+        c.send(Client.INFOTAINMENT, payload, label, (ok, msg) -> {
+            if (ok || left <= 1 || !asleep(msg)) {
+                post(r, ok, msg);
+            } else {
+                step(pr, "Waiting for the car's screen to start…");
+                main.postDelayed(() -> retrySend(payload, label, pr, r, left - 1), 1500);
+            }
+        });
+    }
+
+    private static boolean asleep(String msg) {
+        return msg != null && msg.startsWith("No reply");
+    }
+
+    /**
+     * What's playing, for the play slider. Only while already connected: never connects or wakes
+     * the car by itself. Keeps the link alive while the Remote tab is on screen.
+     */
+    void media(Client.Reply r) {
+        Client c = client;
+        if (!linkUp || c == null) {
+            main.post(() -> r.done(false, "not connected", null));
+            return;
+        }
+        touch();
+        c.request(Client.INFOTAINMENT, com.gerf.dashpad.tesla.MediaInfo.request(), "media state", true,
+                (ok, msg, payload) -> main.post(() -> r.done(ok, msg, payload)));
+    }
+
+    /** Opens, closes, or (CP_TOGGLE) flips the charge port, checking its state first. */
+    void chargePort(int what, Progress pr, Client.Result r) {
+        if (what == CP_OPEN) {
+            step(pr, "Connecting…");
+            send(Client.INFOTAINMENT, Cmd.chargePortOpen(), "open charge port", pr,
+                    (ok, msg) -> post(r, ok, ok ? "Charge port opened" : msg));
+            return;
+        }
+        if (what == CP_CLOSE) {
+            step(pr, "Connecting…");
+            send(Client.INFOTAINMENT, Cmd.chargePortClose(), "close charge port", pr,
+                    (ok, msg) -> post(r, ok, ok ? "Charge port closed" : msg));
+            return;
+        }
+        step(pr, "Connecting…");
+        connect(() -> {
+            step(pr, "Checking the charge port…");
+            client.queryVcsec(Cmd.vcsecStatus(), "car status", (ok, msg, payload) -> main.post(() -> {
+                int st = ok ? Cmd.chargePortState(payload) : -1;
+                boolean isOpen = st == Cmd.CLOSURE_OPEN || st == Cmd.CLOSURE_AJAR || st == Cmd.CLOSURE_OPENING
+                        || st == Cmd.CLOSURE_FAILED_UNLATCH;
+                AppLog.add("car", "charge port state " + st + (ok ? "" : " (" + msg + ")") + " -> "
+                        + (isOpen ? "close" : "open"));
+                if (isOpen) {
+                    sendInfo(Cmd.chargePortClose(), "close charge port", pr, (ok2, m2) -> post(r, ok2,
+                            ok2 ? "Charge port closed" : m2), true);
+                } else {
+                    sendInfo(Cmd.chargePortOpen(), "open charge port", pr, (ok2, m2) -> post(r, ok2,
+                            ok2 ? "Charge port opened" : m2), true);
+                }
+            }));
+        }, r);
+    }
+
+    private void step(Progress pr, String s) {
+        if (pr != null) main.post(() -> pr.step(s));
     }
 
     private void post(Client.Result r, boolean ok, String msg) {
+        touch();
         main.post(() -> {
             if (r != null) r.done(ok, msg);
         });

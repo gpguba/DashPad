@@ -55,6 +55,23 @@ public class TestCar {
         vcsec(c, "unlock", Cmd.rke(Cmd.RKE_UNLOCK), true);
         vcsec(c, "trunk", Cmd.closure(false), true);
         vcsec(c, "frunk", Cmd.closure(true), true);
+
+        // Now playing, for the play slider.
+        MediaInfo m1 = media(c), m2;
+        Thread.sleep(1200);
+        m2 = media(c);
+        check("media: title/artist/source", m1 != null && m1.title.equals("Test Song") && m1.artist.equals("Test Artist")
+                && m1.source.equals("Spotify") && m1.album.equals("Test Album"));
+        check("media: playing, 3:35 long", m1 != null && m1.playing() && m1.durationMs == 215000);
+        check("media: elapsed moves", m1 != null && m2 != null && m1.elapsedMs >= 83000 && m2.elapsedMs > m1.elapsedMs);
+        check("media: volume 4.5 of 10.33", m1 != null && Math.abs(m1.volume - 4.5f) < 0.01 && m1.volumeMax > 10.3f);
+
+        // Charge port toggle: read the state over unsigned VCSEC, then open/close over infotainment.
+        check("charge port starts closed", portState(c) == Cmd.CLOSURE_CLOSED);
+        info(c, "open charge port", Cmd.chargePortOpen(), true);
+        check("charge port now open", portState(c) == Cmd.CLOSURE_OPEN);
+        info(c, "close charge port", Cmd.chargePortClose(), true);
+        check("charge port closed again", portState(c) == Cmd.CLOSURE_CLOSED);
         c.close();
         Thread.sleep(200);
 
@@ -65,6 +82,32 @@ public class TestCar {
 
         System.out.println("\nPASSED " + passed + "  FAILED " + failed);
         System.exit(failed == 0 ? 0 : 1);
+    }
+
+    static MediaInfo media(Client c) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        MediaInfo[] out = {null};
+        c.request(Client.INFOTAINMENT, MediaInfo.request(), "media state", true, (ok, msg, payload) -> {
+            out[0] = ok ? MediaInfo.parse(payload) : null;
+            l.countDown();
+        });
+        l.await(15, TimeUnit.SECONDS);
+        MediaInfo m = out[0];
+        System.out.println("      [test] media " + (m == null ? "null" : m.title + " / " + m.artist + " / " + m.source
+                + " status " + m.status + " " + m.elapsedMs + "/" + m.durationMs + " vol " + m.volume));
+        return m;
+    }
+
+    static int portState(Client c) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        int[] st = {-2};
+        c.queryVcsec(Cmd.vcsecStatus(), "car status", (ok, msg, payload) -> {
+            st[0] = ok ? Cmd.chargePortState(payload) : -2;
+            l.countDown();
+        });
+        l.await(15, TimeUnit.SECONDS);
+        System.out.println("      [test] charge port state " + st[0]);
+        return st[0];
     }
 
     interface Call {

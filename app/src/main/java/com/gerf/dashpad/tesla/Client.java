@@ -40,6 +40,11 @@ public final class Client {
         void done(boolean ok, String message);
     }
 
+    /** Like Result, with the car's (decrypted) reply payload. */
+    public interface Reply {
+        void done(boolean ok, String message, byte[] payload);
+    }
+
     private static final SecureRandom RNG = new SecureRandom();
 
     private final EcdhKey key;
@@ -63,6 +68,10 @@ public final class Client {
     private final class Pending {
         final int domain;
         final boolean handshake;
+        boolean plain; // unsigned VCSEC query
+        boolean quiet; // polling: don't fill the log
+        Reply reply;
+        byte[] out;
         final byte[] payload;
         final String label;
         final Result result;
@@ -102,6 +111,35 @@ public final class Client {
             } else {
                 start(new Pending(domain, false, payload, label, r));
             }
+        });
+    }
+
+    /** Authenticated command whose reply payload is wanted (e.g. GetVehicleData). */
+    public void request(int domain, byte[] payload, String label, boolean quiet, Reply r) {
+        ex.execute(() -> {
+            Pending cmd = new Pending(domain, false, payload, label, null);
+            cmd.reply = r;
+            cmd.quiet = quiet;
+            if (sessions[domain] == null) {
+                Pending hs = new Pending(domain, true, null, domainName(domain) + " handshake", (ok, msg) -> {
+                    if (ok) start(cmd);
+                    else r.done(false, msg, null);
+                });
+                hs.quiet = quiet;
+                start(hs);
+            } else {
+                start(cmd);
+            }
+        });
+    }
+
+    /** Unsigned VCSEC query (e.g. vehicle status); works even while infotainment sleeps. */
+    public void queryVcsec(byte[] unsigned, String label, Reply r) {
+        ex.execute(() -> {
+            Pending p = new Pending(VCSEC, false, unsigned, label, null);
+            p.plain = true;
+            p.reply = r;
+            start(p);
         });
     }
 
@@ -158,6 +196,9 @@ public final class Client {
         if (p.handshake) {
             m.msg(14, Pb.w().bytes(1, key.publicBytes()));
             p.requestId = null;
+        } else if (p.plain) {
+            m.bytes(10, p.payload);
+            p.requestId = null;
         } else {
             Session s = sessions[p.domain];
             if (s == null) {
@@ -182,9 +223,9 @@ public final class Client {
             m.msg(13, Pb.w().msg(1, Pb.w().bytes(1, key.publicBytes())).msg(5, gcm));
         }
         m.bytes(51, p.uuid);
-        if (!p.handshake) m.u(52, FLAG_ENCRYPT_RESPONSE);
+        if (!p.handshake && !p.plain) m.u(52, FLAG_ENCRYPT_RESPONSE);
         byte[] out = m.toBytes();
-        log("TX " + p.label + (p.attempts > 1 ? " (try " + p.attempts + ")" : "") + ", " + out.length + " bytes");
+        if (!p.quiet) log("TX " + p.label + (p.attempts > 1 ? " (try " + p.attempts + ")" : "") + ", " + out.length + " bytes");
         if (p.timer != null) p.timer.cancel(false);
         p.timer = ex.schedule(() -> {
             if (pending.contains(p)) fail(p, "No reply from the car");
@@ -336,6 +377,7 @@ public final class Client {
     }
 
     private void finishInfotainment(Pending p, byte[] payload) {
+        p.out = payload;
         if (payload == null || payload.length == 0) {
             succeed(p, "done");
             return;
@@ -353,6 +395,12 @@ public final class Client {
 
     private void finishVcsec(Pending p, byte[] payload) {
         Pb.R v = payload == null ? null : Pb.parse(payload);
+        if (p.plain) {
+            p.out = payload;
+            if (v != null && v.has(46)) fail(p, "Car refused the query");
+            else succeed(p, "done");
+            return;
+        }
         if (v != null && v.has(46)) {
             Pb.R ne = v.msg(46);
             fail(p, "Car said no (VCSEC error " + (ne == null ? "?" : ne.u(1)) + ")");
@@ -386,8 +434,9 @@ public final class Client {
         if (p.timer != null) p.timer.cancel(false);
         if (p.finished) return;
         p.finished = true;
-        log("OK " + p.label);
+        if (!p.quiet) log("OK " + p.label);
         finish(p.result, true, msg);
+        if (p.reply != null) p.reply.done(true, msg, p.out);
     }
 
     private void fail(Pending p, String msg) {
@@ -395,8 +444,9 @@ public final class Client {
         if (p.timer != null) p.timer.cancel(false);
         if (p.finished) return;
         p.finished = true;
-        log("FAIL " + p.label + ": " + msg);
+        if (!p.quiet) log("FAIL " + p.label + ": " + msg);
         finish(p.result, false, msg);
+        if (p.reply != null) p.reply.done(false, msg, null);
     }
 
     private void finish(Result r, boolean ok, String msg) {

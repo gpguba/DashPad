@@ -31,5 +31,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Runs a car action from a Home screen / app-icon shortcut. Exported so launchers can
+             start it; it only acts on DashPad's own shortcuts (per-install token). -->
+        <activity
+            android:name=".ShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:taskAffinity="com.gerf.dashpad.shortcut"
+            android:theme="@style/ShortcutTheme" />
     </application>
 </manifest>

@@ -18,6 +18,7 @@ import android.widget.TextView;
 import com.gerf.dashpad.tesla.Client;
 import com.gerf.dashpad.tesla.Cmd;
 import com.gerf.dashpad.tesla.EcdhKey;
+import com.gerf.dashpad.tesla.MediaInfo;
 
 import java.util.Locale;
 
@@ -32,6 +33,15 @@ final class RemotePage extends ScrollView implements Car.Listener {
     private final Button connectBtn;
     private float driverT, passT;
     private TextView driverLabel, passLabel;
+    // now playing
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private TextView npTitle, npSub, npElapsed, npDuration;
+    private SeekBar npBar, vol;
+    private TextView volLabel;
+    private Button playBtn;
+    private MediaInfo np;
+    private long npAt;
+    private boolean polling, volDragging;
 
     RemotePage(Activity a) {
         super(a);
@@ -90,20 +100,52 @@ final class RemotePage extends ScrollView implements Car.Listener {
 
         // ---- media
         LinearLayout media = Ui.card(a, "MEDIA");
-        media.addView(Ui.buttonRow(a,
-                info("⏮", Cmd.mediaPreviousTrack(), "previous track"),
-                info("⏯", Cmd.mediaTogglePlayback(), "play/pause"),
-                info("⏭", Cmd.mediaNextTrack(), "next track")));
+        npTitle = Ui.text(a, "Nothing playing", 17, Ui.TEXT, true);
+        npTitle.setSingleLine(true);
+        npTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        media.addView(npTitle);
+        npSub = Ui.text(a, "Connect to see what the car is playing", 13, Ui.DIM, false);
+        npSub.setSingleLine(true);
+        npSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        npSub.setPadding(0, Ui.dp(a, 2), 0, 0);
+        media.addView(npSub);
+        npBar = new SeekBar(a);
+        npBar.setMax(1000);
+        npBar.setProgress(0);
+        // The car's command protocol has no seek, so the slider shows progress only.
+        npBar.setOnTouchListener((v, e) -> {
+            if (e.getAction() == android.view.MotionEvent.ACTION_DOWN)
+                show(false, "The car can't jump within a track (Tesla's protocol has no seek). Use ⏮ ⏭.");
+            return true;
+        });
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        bl.topMargin = Ui.dp(a, 10);
+        media.addView(npBar, bl);
+        LinearLayout times = Ui.row(a);
+        npElapsed = Ui.text(a, "0:00", 12, Ui.DIM, false);
+        npDuration = Ui.text(a, "0:00", 12, Ui.DIM, false);
+        times.addView(npElapsed, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        times.addView(npDuration);
+        times.setPadding(Ui.dp(a, 16), 0, Ui.dp(a, 16), 0);
+        media.addView(times);
+        playBtn = info("⏯", Cmd.mediaTogglePlayback(), "play/pause");
+        playBtn.setTextSize(20);
+        Button prev = info("⏮", Cmd.mediaPreviousTrack(), "previous track");
+        Button next = info("⏭", Cmd.mediaNextTrack(), "next track");
+        prev.setTextSize(20);
+        next.setTextSize(20);
+        media.addView(Ui.buttonRow(a, prev, playBtn, next));
         media.addView(Ui.buttonRow(a,
                 info("Vol −", Cmd.volumeStep(-1), "volume down"),
                 info("Vol +", Cmd.volumeStep(1), "volume up"),
                 info("★ ‹", Cmd.mediaPreviousFavorite(), "previous favourite"),
                 info("★ ›", Cmd.mediaNextFavorite(), "next favourite")));
         LinearLayout volRow = Ui.row(a);
-        TextView volLabel = Ui.text(a, "Volume", 13, Ui.DIM, false);
+        volLabel = Ui.text(a, "Volume", 13, Ui.DIM, false);
         volLabel.setMinWidth(Ui.dp(a, 92));
         volRow.addView(volLabel);
-        SeekBar vol = new SeekBar(a);
+        vol = new SeekBar(a);
         vol.setMax(20);
         vol.setProgress(prefs.getInt("vol", 10));
         vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -113,10 +155,13 @@ final class RemotePage extends ScrollView implements Car.Listener {
             }
 
             @Override
-            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStartTrackingTouch(SeekBar s) {
+                volDragging = true;
+            }
 
             @Override
             public void onStopTrackingTouch(SeekBar s) {
+                volDragging = false;
                 prefs.edit().putInt("vol", s.getProgress()).apply();
                 send(Client.INFOTAINMENT, Cmd.volumeSet(s.getProgress() / 2f), "volume " + s.getProgress() / 2f);
             }
@@ -146,6 +191,18 @@ final class RemotePage extends ScrollView implements Car.Listener {
                 info("Wheel heat off", Cmd.steeringHeater(false), "steering wheel heat off")));
         refreshTemps();
         c.addView(climate);
+
+        // ---- charge port
+        LinearLayout charge = Ui.card(a, "CHARGE PORT");
+        charge.addView(Ui.buttonRow(a,
+                Ui.button(a, "Open", Ui.CARD2, v -> chargePort(Car.CP_OPEN)),
+                Ui.button(a, "Close", Ui.CARD2, v -> chargePort(Car.CP_CLOSE)),
+                Ui.button(a, "Toggle", Ui.CARD2, v -> chargePort(Car.CP_TOGGLE))));
+        charge.addView(Ui.buttonRow(a, Ui.button(a, "Add to Home screen", Ui.ACCENT_BG, v -> pinShortcut())));
+        TextView cn = Ui.text(a, "Long-press the DashPad icon for the same shortcuts.", 12, Ui.DIM, false);
+        cn.setPadding(0, Ui.dp(a, 8), 0, 0);
+        charge.addView(cn);
+        c.addView(charge);
 
         // ---- seats
         LinearLayout seats = Ui.card(a, "SEAT HEATERS");
@@ -244,6 +301,121 @@ final class RemotePage extends ScrollView implements Car.Listener {
                 .setNegativeButton("Cancel", null).show());
     }
 
+    private void chargePort(int what) {
+        if (!Car.validVin(car.vin())) {
+            show(false, "Enter and save the car's VIN first.");
+            return;
+        }
+        result.setTextColor(Ui.DIM);
+        car.chargePort(what, s -> result.setText(s), (ok, msg) -> show(ok, ok ? "✓ " + msg : msg));
+    }
+
+    private void pinShortcut() {
+        new AlertDialog.Builder(a).setTitle("Add a Home screen shortcut")
+                .setItems(new String[] {"Charge port (opens or closes)", "Open charge port", "Close charge port"},
+                        (d, w) -> {
+                            if (!Shortcuts.pin(a, w))
+                                show(false, "Your launcher doesn't accept pinned shortcuts. Long-press the DashPad "
+                                        + "icon and drag the shortcut out instead.");
+                        })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    // ---- now playing: poll every 2 s while visible and connected, tick the slider in between
+
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            if (!polling) return;
+            if (!car.connected()) {
+                applyMedia(null, "Connect to see what the car is playing");
+                h.postDelayed(this, 2000);
+                return;
+            }
+            car.media((ok, msg, payload) -> {
+                MediaInfo m = ok ? MediaInfo.parse(payload) : null;
+                applyMedia(m, ok ? "The car didn't say what's playing" : "Car's screen is asleep or busy");
+                if (polling) {
+                    h.removeCallbacks(poll);
+                    h.postDelayed(poll, m != null ? 2000 : 8000);
+                }
+            });
+        }
+    };
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!polling) return;
+            drawProgress();
+            h.postDelayed(this, 500);
+        }
+    };
+
+    private void pollSoon() {
+        if (!polling) return;
+        h.removeCallbacks(poll);
+        h.postDelayed(poll, 400);
+    }
+
+    private void applyMedia(MediaInfo m, String why) {
+        np = m;
+        npAt = android.os.SystemClock.elapsedRealtime();
+        if (m == null || (m.title.isEmpty() && m.artist.isEmpty() && m.station.isEmpty() && m.durationMs <= 0)) {
+            npTitle.setText("Nothing playing");
+            npSub.setText(m == null ? why : (m.source.isEmpty() ? "" : m.source));
+            npBar.setProgress(0);
+            npElapsed.setText("0:00");
+            npDuration.setText("0:00");
+            playBtn.setText(m != null && m.playing() ? "⏸" : "▶");
+            return;
+        }
+        npTitle.setText(!m.title.isEmpty() ? m.title : !m.station.isEmpty() ? m.station : m.source);
+        StringBuilder sub = new StringBuilder(m.artist);
+        if (!m.album.isEmpty()) sub.append(sub.length() > 0 ? " · " : "").append(m.album);
+        if (!m.source.isEmpty()) sub.append(sub.length() > 0 ? " · " : "").append(m.source);
+        if (m.hasStatus && !m.playing()) sub.append(sub.length() > 0 ? " · " : "").append(
+                m.status == MediaInfo.PAUSED ? "paused" : "stopped");
+        npSub.setText(sub);
+        playBtn.setText(m.playing() ? "⏸" : "▶");
+        if (m.volume >= 0 && !volDragging) {
+            int v = Math.round(Ui.clamp(m.volume, 0, 10) * 2);
+            if (v != vol.getProgress()) vol.setProgress(v);
+        }
+        drawProgress();
+    }
+
+    private void drawProgress() {
+        MediaInfo m = np;
+        if (m == null || m.durationMs <= 0) return;
+        long el = Math.max(0, m.elapsedMs);
+        if (m.playing()) el += android.os.SystemClock.elapsedRealtime() - npAt;
+        el = Math.min(el, m.durationMs);
+        npBar.setProgress((int) (el * 1000 / m.durationMs));
+        npElapsed.setText(mmss(el));
+        npDuration.setText(mmss(m.durationMs));
+    }
+
+    private static String mmss(long ms) {
+        long s = ms / 1000;
+        return s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+                : String.format(Locale.US, "%d:%02d", s / 60, s % 60);
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        boolean want = visibility == VISIBLE;
+        if (want == polling) return;
+        polling = want;
+        h.removeCallbacks(poll);
+        h.removeCallbacks(tick);
+        if (want) {
+            h.post(poll);
+            h.post(tick);
+        }
+    }
+
     private void send(int domain, byte[] payload, String what) {
         if (!Car.validVin(car.vin())) {
             show(false, "Enter and save the car's VIN first.");
@@ -251,7 +423,10 @@ final class RemotePage extends ScrollView implements Car.Listener {
         }
         result.setTextColor(Ui.DIM);
         result.setText("Sending " + what + "…");
-        car.send(domain, payload, what, (ok, msg) -> show(ok, ok ? "✓ " + what : what + ": " + msg));
+        car.send(domain, payload, what, (ok, msg) -> {
+            show(ok, ok ? "✓ " + what : what + ": " + msg);
+            if (ok && domain == Client.INFOTAINMENT) pollSoon();
+        });
     }
 
     private void show(boolean ok, String msg) {
@@ -319,6 +494,9 @@ final class RemotePage extends ScrollView implements Car.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
+        polling = false;
+        h.removeCallbacks(poll);
+        h.removeCallbacks(tick);
         car.unlisten(this);
         super.onDetachedFromWindow();
     }

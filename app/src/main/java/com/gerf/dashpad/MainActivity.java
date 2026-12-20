@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
 
+        Shortcuts.publish(this); // long-press the app icon: charge port shortcuts
         if (missingPermissions().isEmpty()) start();
         else askPermissions();
         show(getPreferences(MODE_PRIVATE).getInt("tab", 0));

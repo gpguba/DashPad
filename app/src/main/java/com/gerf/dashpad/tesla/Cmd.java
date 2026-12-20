@@ -82,6 +82,14 @@ public final class Cmd {
         return action(36, Pb.w().msg(1, one));
     }
 
+    public static byte[] chargePortOpen() {
+        return action(62, empty());
+    }
+
+    public static byte[] chargePortClose() {
+        return action(61, empty());
+    }
+
     public static byte[] flashLights() {
         return action(26, empty());
     }
@@ -102,6 +110,29 @@ public final class Cmd {
     /** Opens/moves the rear trunk or the frunk (closureMoveRequest, CLOSURE_MOVE_TYPE_MOVE). */
     public static byte[] closure(boolean frunk) {
         return Pb.w().msg(4, Pb.w().u(frunk ? 6 : 5, 1)).toBytes();
+    }
+
+    /** VCSEC GET_STATUS information request (sent unsigned, like vehicle-command's BodyControllerState). */
+    public static byte[] vcsecStatus() {
+        return Pb.w().msg(1, Pb.w()).toBytes();
+    }
+
+    // VCSEC.ClosureState_E
+    public static final int CLOSURE_CLOSED = 0, CLOSURE_OPEN = 1, CLOSURE_AJAR = 2, CLOSURE_UNKNOWN = 3,
+            CLOSURE_FAILED_UNLATCH = 4, CLOSURE_OPENING = 5, CLOSURE_CLOSING = 6;
+
+    /** Charge port state from a FromVCSECMessage with vehicleStatus, or -1 if it has none. */
+    public static int chargePortState(byte[] fromVcsec) {
+        if (fromVcsec == null) return -1;
+        try {
+            Pb.R v = Pb.parse(fromVcsec);
+            Pb.R vs = v.msg(1);
+            if (vs == null) return -1;
+            Pb.R closures = vs.msg(1);
+            return closures == null ? CLOSURE_CLOSED : (int) closures.u(7);
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     public static final int ROLE_OWNER = 2, ROLE_DRIVER = 3;

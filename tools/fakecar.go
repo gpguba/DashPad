@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"time"
 
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
@@ -34,6 +35,8 @@ type car struct {
 	whitelist map[string]bool
 	respCtr   uint32
 	infoCmds  int
+	portOpen  bool
+	songStart time.Time
 	w         io.Writer
 }
 
@@ -173,6 +176,28 @@ func (c *car) handle(buf []byte) {
 		return
 	}
 
+	if m.GetSignatureData() == nil && domain == universal.Domain_DOMAIN_VEHICLE_SECURITY {
+		// Unsigned VCSEC query, as vehicle-command sends for body-controller-state.
+		var u vcsec.UnsignedMessage
+		if err := proto.Unmarshal(m.GetProtobufMessageAsBytes(), &u); err != nil || u.GetInformationRequest() == nil {
+			fmt.Println("RX unsigned VCSEC that isn't an information request")
+			return
+		}
+		fmt.Printf("RX unsigned VCSEC info request: %s\n", prototext.Format(&u))
+		port := vcsec.ClosureState_E_CLOSURESTATE_CLOSED
+		if c.portOpen {
+			port = vcsec.ClosureState_E_CLOSURESTATE_OPEN
+		}
+		b, _ := proto.Marshal(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_VehicleStatus{VehicleStatus: &vcsec.VehicleStatus{
+			ClosureStatuses:    &vcsec.ClosureStatuses{ChargePort: port},
+			VehicleLockState:   vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED,
+			VehicleSleepStatus: vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE,
+		}}})
+		reply.Payload = &universal.RoutableMessage_ProtobufMessageAsBytes{ProtobufMessageAsBytes: b}
+		c.send(reply)
+		return
+	}
+
 	v := c.verifiers[domain]
 	if v == nil {
 		fmt.Println("RX command with no session")
@@ -215,6 +240,33 @@ func (c *car) handle(buf []byte) {
 		}
 		fmt.Printf("RX OK infotainment flags=%d: %s\n", m.GetFlags(), prototext.Format(&a))
 		resp := &carserver.Response{ActionStatus: &carserver.ActionStatus{Result: carserver.OperationStatus_E_OPERATIONSTATUS_OK}}
+		if a.GetVehicleAction().GetGetVehicleData() != nil {
+			if c.songStart.IsZero() {
+				c.songStart = time.Now().Add(-83 * time.Second)
+			}
+			el := int32(time.Since(c.songStart) / time.Millisecond)
+			resp.ResponseMsg = &carserver.Response_VehicleData{VehicleData: &carserver.VehicleData{
+				MediaState: &carserver.MediaState{
+					OptionalNowPlayingArtist:    &carserver.MediaState_NowPlayingArtist{NowPlayingArtist: "Test Artist"},
+					OptionalNowPlayingTitle:     &carserver.MediaState_NowPlayingTitle{NowPlayingTitle: "Test Song"},
+					OptionalAudioVolume:         &carserver.MediaState_AudioVolume{AudioVolume: 4.5},
+					OptionalAudioVolumeMax:      &carserver.MediaState_AudioVolumeMax{AudioVolumeMax: 10.333333},
+					OptionalNowPlayingSource:    &carserver.MediaState_NowPlayingSource{NowPlayingSource: carserver.MediaSourceType_MediaSourceType_Spotify},
+					OptionalMediaPlaybackStatus: &carserver.MediaState_MediaPlaybackStatus{MediaPlaybackStatus: carserver.MediaPlaybackStatus_Playing},
+				},
+				MediaDetailState: &carserver.MediaDetailState{
+					OptionalNowPlayingDuration: &carserver.MediaDetailState_NowPlayingDuration{NowPlayingDuration: 215000},
+					OptionalNowPlayingElapsed:  &carserver.MediaDetailState_NowPlayingElapsed{NowPlayingElapsed: el},
+					OptionalNowPlayingAlbum:    &carserver.MediaDetailState_NowPlayingAlbum{NowPlayingAlbum: "Test Album"},
+				},
+			}}
+		}
+		if a.GetVehicleAction().GetChargePortDoorOpen() != nil {
+			c.portOpen = true
+		}
+		if a.GetVehicleAction().GetChargePortDoorClose() != nil {
+			c.portOpen = false
+		}
 		if a.GetVehicleAction().GetVehicleControlHonkHornAction() != nil {
 			resp.ActionStatus = &carserver.ActionStatus{Result: carserver.OperationStatus_E_OPERATIONSTATUS_ERROR,
 				ResultReason: &carserver.ResultReason{Reason: &carserver.ResultReason_PlainText{PlainText: "car is driving"}}}

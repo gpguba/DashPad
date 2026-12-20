@@ -33,7 +33,8 @@ There are also Click / Hold / Right-click buttons, a speed slider, arrow and edi
 
 Tesla's own vehicle command protocol over Bluetooth LE, the same one the phone key uses, so it doesn't need internet or the Tesla app:
 
-- Media: play/pause, next/previous track, next/previous favourite, volume up/down, volume slider
+- Media: now playing (title, artist, album, source) with a live play slider and times, play/pause, next/previous track, next/previous favourite, volume up/down, volume slider that follows the car
+- Charge port: open, close, or toggle (checks whether it's open first), plus Home screen and app-icon shortcuts that do it without opening the app
 - Climate: on/off, driver and passenger temperature, defrost, steering-wheel heat
 - Seat heaters: front and rear, off/1/2/3
 - Car: wake, lock, unlock, trunk, frunk, flash lights, honk
@@ -43,6 +44,10 @@ Tesla's own vehicle command protocol over Bluetooth LE, the same one the phone k
 DashPad needs its own key even if the phone is already a phone key: the Tesla app's key belongs to the Tesla app, and Android doesn't let other apps use it. The car lists DashPad's key separately.
 
 The phone's key is a P-256 key made on the phone, kept in Android's secure hardware (Keystore ECDH) when available, otherwise in app storage. It never leaves the phone.
+
+The play slider shows progress only: Tesla's command protocol has play/pause, track and volume commands but no seek, so it can't jump within a track. It reads the car's media state every 2 seconds while the Remote tab is on screen and ticks in between.
+
+Infotainment commands need the car's screen awake. If it doesn't answer, DashPad wakes the car through the always-on security side and retries while the screen starts, so shortcuts work when you walk up to a charger. The Bluetooth link drops after 3 minutes unused.
 
 ## How the Remote works
 
@@ -55,7 +60,7 @@ The phone's key is a P-256 key made on the phone, kept in Android's secure hardw
 
 ### Protocol test
 
-`tools/fakecar.go` is a fake car built from vehicle-command's own vehicle-side `Verifier`, speaking the BLE framing over TCP. `tools/TestCar.java` runs the DashPad client against it: add-key request, both handshakes, every Remote command, a simulated infotainment reboot mid-session, a refused command, and a wrong VIN. The `protocol-test` job in the workflow runs it on every push.
+`tools/fakecar.go` is a fake car built from vehicle-command's own vehicle-side `Verifier`, speaking the BLE framing over TCP. `tools/TestCar.java` runs the DashPad client against it: add-key request, both handshakes, every Remote command, now-playing data, charge port open/close with its state read back, a simulated infotainment reboot mid-session, a refused command, and a wrong VIN. The `protocol-test` job in the workflow runs it on every push.
 
 ## Layout
 
@@ -63,6 +68,7 @@ The phone's key is a P-256 key made on the phone, kept in Android's secure hardw
 - `TouchpadPage`, `PadView`, `GamepadView` – the touchpad tab
 - `HidPad`, `Hid` – HID device registration, descriptors and reports
 - `RemotePage`, `Car`, `CarLink` – the Remote tab, its controller and the BLE link
+- `Shortcuts`, `ShortcutActivity` – Home screen / app-icon charge port shortcuts
 - `KeyHolder` – the phone's car key
-- `tesla/` – protocol: `Pb` (protobuf), `Session` (crypto), `Client` (dispatcher), `Cmd` (payloads), `Framer`
+- `tesla/` – protocol: `Pb` (protobuf), `Session` (crypto), `Client` (dispatcher), `Cmd` (payloads), `MediaInfo` (now playing), `Framer`
 - `LogPage`, `AppLog` – the log
