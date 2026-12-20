@@ -56,6 +56,25 @@ public class TestCar {
         vcsec(c, "trunk", Cmd.closure(false), true);
         vcsec(c, "frunk", Cmd.closure(true), true);
 
+        // Widget status: body state from unsigned VCSEC, battery from infotainment.
+        CarState.Body b0 = body(c);
+        check("status: unlocked after unlock, trunk + frunk open", b0 != null && b0.lock == CarState.UNLOCKED
+                && CarState.isOpen(b0.trunk) && CarState.isOpen(b0.frunk) && b0.sleep == CarState.AWAKE);
+        vcsec(c, "lock (widget)", Cmd.rke(Cmd.RKE_LOCK), true);
+        vcsec(c, "close trunk (widget)", Cmd.trunkClose(), true);
+        CarState.Body b1 = body(c);
+        check("status: locked, trunk closed", b1 != null && b1.locked() && !CarState.isOpen(b1.trunk));
+        vcsec(c, "open trunk (widget)", Cmd.trunkOpen(), true);
+        check("status: trunk open again", CarState.isOpen(body(c).trunk));
+        CarState.Charge ch = charge(c);
+        check("battery 78%, charging, 256.3 mi", ch != null && ch.battery == 78 && ch.charging
+                && Math.abs(ch.rangeMiles - 256.3f) < 0.01);
+        check("sentry starts off", ch != null && ch.sentry == 0);
+        info(c, "sentry on", Cmd.sentry(true), true);
+        check("sentry now on", charge(c).sentry == 1);
+        info(c, "sentry off", Cmd.sentry(false), true);
+        check("sentry off again", charge(c).sentry == 0);
+
         // Now playing, for the play slider.
         MediaInfo m1 = media(c), m2;
         Thread.sleep(1200);
@@ -82,6 +101,34 @@ public class TestCar {
 
         System.out.println("\nPASSED " + passed + "  FAILED " + failed);
         System.exit(failed == 0 ? 0 : 1);
+    }
+
+    static CarState.Body body(Client c) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        CarState.Body[] out = {null};
+        c.queryVcsec(Cmd.vcsecStatus(), "car status", (ok, msg, payload) -> {
+            out[0] = ok ? CarState.body(payload) : null;
+            l.countDown();
+        });
+        l.await(15, TimeUnit.SECONDS);
+        CarState.Body b = out[0];
+        System.out.println("      [test] body " + (b == null ? "null" : "lock=" + b.lock + " trunk=" + b.trunk
+                + " frunk=" + b.frunk + " port=" + b.chargePort + " sleep=" + b.sleep));
+        return b;
+    }
+
+    static CarState.Charge charge(Client c) throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        CarState.Charge[] out = {null};
+        c.request(Client.INFOTAINMENT, CarState.chargeRequest(), "charge state", true, (ok, msg, payload) -> {
+            out[0] = ok ? CarState.charge(payload) : null;
+            l.countDown();
+        });
+        l.await(15, TimeUnit.SECONDS);
+        CarState.Charge ch = out[0];
+        System.out.println("      [test] charge " + (ch == null ? "null" : ch.battery + "% charging=" + ch.charging
+                + " range=" + ch.rangeMiles + " sentry=" + ch.sentry));
+        return ch;
     }
 
     static MediaInfo media(Client c) throws Exception {

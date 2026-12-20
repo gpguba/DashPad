@@ -90,6 +90,10 @@ public final class Cmd {
         return action(61, empty());
     }
 
+    public static byte[] sentry(boolean on) {
+        return action(30, Pb.w().bool(1, on));
+    }
+
     public static byte[] flashLights() {
         return action(26, empty());
     }
@@ -110,6 +114,21 @@ public final class Cmd {
     /** Opens/moves the rear trunk or the frunk (closureMoveRequest, CLOSURE_MOVE_TYPE_MOVE). */
     public static byte[] closure(boolean frunk) {
         return Pb.w().msg(4, Pb.w().u(frunk ? 6 : 5, 1)).toBytes();
+    }
+
+    /** Opens the trunk, like vehicle.OpenTrunk (MOVE). */
+    public static byte[] trunkOpen() {
+        return closure(false);
+    }
+
+    /** Closes the trunk (CLOSURE_MOVE_TYPE_CLOSE); only cars with a powered tailgate do this. */
+    public static byte[] trunkClose() {
+        return Pb.w().msg(4, Pb.w().u(5, 4)).toBytes();
+    }
+
+    /** Opens the frunk (there's no remote frunk close). */
+    public static byte[] frunkOpen() {
+        return closure(true);
     }
 
     /** VCSEC GET_STATUS information request (sent unsigned, like vehicle-command's BodyControllerState). */

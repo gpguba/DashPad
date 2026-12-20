@@ -37,7 +37,13 @@ Tesla's own vehicle command protocol over Bluetooth LE, the same one the phone k
 - Charge port: open, close, or toggle (checks whether it's open first), plus Home screen and app-icon shortcuts that do it without opening the app
 - Climate: on/off, driver and passenger temperature, defrost, steering-wheel heat
 - Seat heaters: front and rear, off/1/2/3
-- Car: wake, lock, unlock, trunk, frunk, flash lights, honk
+- Car: wake, lock, unlock, trunk, frunk, flash lights, honk, Sentry Mode on/off
+
+### Home screen widget
+
+Add it from the launcher's widget list (DashPad car). It shows the battery and range, whether the car is locked, and a row of icons like the Tesla app's: charge port, Sentry Mode, lock, frunk, trunk. An icon is white when that thing is on, open or locked, and grey when it's off or closed. Tap an icon to act on it: lock/unlock, Sentry on/off, open/close the charge port, open the frunk, open/close the trunk. Unlock, open frunk and open trunk need a second tap within 4 seconds. ↻ re-reads the car; tapping the battery opens DashPad.
+
+The widget works without opening DashPad: taps run as background jobs that connect straight to the car's saved Bluetooth address (found the first time DashPad sees the car). Locks, doors, trunk, frunk and charge port come from the car's security side, which answers even while the car sleeps. Battery and Sentry need the car awake: they're read whenever it is, and ↻ wakes it if the battery reading is more than 30 minutes old. Every 30 minutes the widget checks the car if it's in range (no scanning, no waking). Trunk close only works on cars with a powered tailgate; there is no remote frunk close.
 
 **Setup:** enter the VIN (Tesla app, or Controls › Software in the car) and tap *Save*. Sitting in the car with your key card, tap *Add key* › *Send request*, tap the card on the console reader and tap Confirm on the screen. DashPad shows each step the car reports (waiting for the card, added, or why not) and checks the key once it's added. The key is added with the Driver role, so it can't add or remove other keys; remove it any time under Controls › Locks.
 
@@ -60,7 +66,7 @@ Infotainment commands need the car's screen awake. If it doesn't answer, DashPad
 
 ### Protocol test
 
-`tools/fakecar.go` is a fake car built from vehicle-command's own vehicle-side `Verifier`, speaking the BLE framing over TCP. `tools/TestCar.java` runs the DashPad client against it: add-key request, both handshakes, every Remote command, now-playing data, charge port open/close with its state read back, a simulated infotainment reboot mid-session, a refused command, and a wrong VIN. The `protocol-test` job in the workflow runs it on every push.
+`tools/fakecar.go` is a fake car built from vehicle-command's own vehicle-side `Verifier`, speaking the BLE framing over TCP. `tools/TestCar.java` runs the DashPad client against it: add-key request, both handshakes, every Remote command, now-playing data, charge port open/close with its state read back, widget status (locks, trunk, frunk, battery, Sentry) changing with commands, a simulated infotainment reboot mid-session, a refused command, and a wrong VIN. The `protocol-test` job in the workflow runs it on every push.
 
 ## Layout
 
@@ -69,6 +75,7 @@ Infotainment commands need the car's screen awake. If it doesn't answer, DashPad
 - `HidPad`, `Hid` – HID device registration, descriptors and reports
 - `RemotePage`, `Car`, `CarLink` – the Remote tab, its controller and the BLE link
 - `Shortcuts`, `ShortcutActivity` – Home screen / app-icon charge port shortcuts
+- `CarWidget`, `WidgetJob`, `CarStatus` – the Home screen widget, its background jobs and saved status
 - `KeyHolder` – the phone's car key
 - `tesla/` – protocol: `Pb` (protobuf), `Session` (crypto), `Client` (dispatcher), `Cmd` (payloads), `MediaInfo` (now playing), `Framer`
 - `LogPage`, `AppLog` – the log

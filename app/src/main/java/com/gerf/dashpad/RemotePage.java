@@ -224,6 +224,9 @@ final class RemotePage extends ScrollView implements Car.Listener {
                 confirm("Frunk", "Open the front boot?", Client.VCSEC, Cmd.closure(true), "frunk"),
                 info("Flash", Cmd.flashLights(), "flash lights"),
                 info("Honk", Cmd.honk(), "honk")));
+        carCard.addView(Ui.buttonRow(a,
+                info("Sentry on", Cmd.sentry(true), "sentry on"),
+                info("Sentry off", Cmd.sentry(false), "sentry off")));
         c.addView(carCard);
 
         TextView foot = Ui.text(a,

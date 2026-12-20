@@ -42,5 +42,24 @@
             android:noHistory="true"
             android:taskAffinity="com.gerf.dashpad.shortcut"
             android:theme="@style/ShortcutTheme" />
+
+        <!-- Home screen widget: car status + buttons -->
+        <receiver
+            android:name=".CarWidget"
+            android:exported="false"
+            android:label="DashPad car">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/car_widget_info" />
+        </receiver>
+
+        <!-- Talks to the car for the widget, in the background -->
+        <service
+            android:name=".WidgetJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

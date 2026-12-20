@@ -1,0 +1,163 @@
+package com.gerf.dashpad;
+
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
+import android.content.ComponentName;
+import android.content.Context;
+import android.os.PersistableBundle;
+
+import com.gerf.dashpad.tesla.Client;
+import com.gerf.dashpad.tesla.Cmd;
+
+/**
+ * Background work for the widget: runs one car action (or a status read) over BLE, then
+ * refreshes the widget. Widget taps use expedited jobs so they start straight away.
+ */
+public class WidgetJob extends JobService {
+    static final String RENDER = "render", REFRESH = "refresh", POLL = "poll", LOCK = "lock", UNLOCK = "unlock",
+            TRUNK_OPEN = "trunk_open", TRUNK_CLOSE = "trunk_close", FRUNK_OPEN = "frunk_open",
+            PORT_OPEN = "port_open", PORT_CLOSE = "port_close", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off";
+    private static final String[] ALL = {REFRESH, POLL, LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, FRUNK_OPEN,
+            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF};
+    private static final int POLL_ID = 4100, RENDER_ID = 4101, RUN_BASE = 4200;
+    private static final long POLL_MS = 30 * 60_000;
+
+    static void run(Context c, String act) {
+        int idx = 0;
+        for (int i = 0; i < ALL.length; i++) if (ALL[i].equals(act)) idx = i;
+        PersistableBundle b = new PersistableBundle();
+        b.putString("act", act);
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        ComponentName cn = new ComponentName(c, WidgetJob.class);
+        int r;
+        try {
+            r = js.schedule(new JobInfo.Builder(RUN_BASE + idx, cn).setExtras(b).setExpedited(true).build());
+        } catch (Exception e) {
+            r = JobScheduler.RESULT_FAILURE;
+        }
+        if (r != JobScheduler.RESULT_SUCCESS) {
+            // Out of expedited quota: run as a normal job (usually still within seconds).
+            js.schedule(new JobInfo.Builder(RUN_BASE + idx, cn).setExtras(b).setOverrideDeadline(0).build());
+        }
+    }
+
+    /** Redraw the widget later (clears an expired "Tap again" even if the app process has gone). */
+    static void renderLater(Context c, long delayMs) {
+        PersistableBundle b = new PersistableBundle();
+        b.putString("act", RENDER);
+        c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(RENDER_ID,
+                new ComponentName(c, WidgetJob.class)).setExtras(b).setMinimumLatency(delayMs)
+                .setOverrideDeadline(delayMs + 2000).build());
+    }
+
+    /** Every 30 min: read the car's status if it's nearby (no wake, no battery unless awake). */
+    static void schedulePoll(Context c) {
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js.getPendingJob(POLL_ID) != null) return;
+        PersistableBundle b = new PersistableBundle();
+        b.putString("act", POLL);
+        js.schedule(new JobInfo.Builder(POLL_ID, new ComponentName(c, WidgetJob.class))
+                .setExtras(b).setPeriodic(POLL_MS).build());
+    }
+
+    static void cancelPoll(Context c) {
+        c.getSystemService(JobScheduler.class).cancel(POLL_ID);
+    }
+
+    @Override
+    public boolean onStartJob(JobParameters params) {
+        String act = params.getExtras().getString("act", REFRESH);
+        Context c = getApplicationContext();
+        if (RENDER.equals(act)) {
+            CarWidget.updateAll(c);
+            return false;
+        }
+        Car car = Car.get(c);
+        if (!Car.validVin(car.vin())) {
+            CarStatus.setMessage(c, false, "Open DashPad and save the VIN");
+            CarWidget.updateAll(c);
+            return false;
+        }
+        if (POLL.equals(act)) {
+            if (car.savedAddress() == null) return false; // never found the car yet: nothing to poll
+            car.noScanNextConnect(); // background check: saved address only, don't scan
+            CarStatus.refresh(c, false, false, (ok, msg) -> finish(car, params));
+            return true;
+        }
+        if (REFRESH.equals(act)) {
+            CarStatus.refresh(c, true, true, (ok, msg) -> {
+                if (ok) CarStatus.setMessage(c, true, "Updated");
+                CarWidget.updateAll(c);
+                finish(car, params);
+            });
+            return true;
+        }
+        AppLog.add("widget", "button: " + act);
+        Car.Quiet after = (ok, msg) -> {
+            CarStatus.setMessage(c, ok, ok ? done(act) : msg);
+            CarWidget.updateAll(c);
+            // Read back the new state (no wake), then finish.
+            CarStatus.refresh(c, false, false, (ok2, m2) -> finish(car, params));
+        };
+        switch (act) {
+            case LOCK:
+                car.send(Client.VCSEC, Cmd.rke(Cmd.RKE_LOCK), "lock", after);
+                break;
+            case UNLOCK:
+                car.send(Client.VCSEC, Cmd.rke(Cmd.RKE_UNLOCK), "unlock", after);
+                break;
+            case TRUNK_OPEN:
+                car.send(Client.VCSEC, Cmd.trunkOpen(), "open trunk", after);
+                break;
+            case TRUNK_CLOSE:
+                car.send(Client.VCSEC, Cmd.trunkClose(), "close trunk", after);
+                break;
+            case FRUNK_OPEN:
+                car.send(Client.VCSEC, Cmd.frunkOpen(), "open frunk", after);
+                break;
+            case PORT_OPEN:
+                car.chargePort(Car.CP_OPEN, null, after);
+                break;
+            case PORT_CLOSE:
+                car.chargePort(Car.CP_CLOSE, null, after);
+                break;
+            case SENTRY_ON:
+                car.send(Client.INFOTAINMENT, Cmd.sentry(true), "sentry on", after);
+                break;
+            case SENTRY_OFF:
+                car.send(Client.INFOTAINMENT, Cmd.sentry(false), "sentry off", after);
+                break;
+            default:
+                return false;
+        }
+        return true;
+    }
+
+    /** Let go of the car's BLE link unless the app is on screen using it. */
+    private void finish(Car car, JobParameters params) {
+        car.releaseIfUnused();
+        jobFinished(params, false);
+    }
+
+    private static String done(String act) {
+        switch (act) {
+            case LOCK: return "Locked ✓";
+            case UNLOCK: return "Unlocked ✓";
+            case TRUNK_OPEN: return "Trunk opened ✓";
+            case TRUNK_CLOSE: return "Trunk closed ✓";
+            case FRUNK_OPEN: return "Frunk opened ✓";
+            case PORT_OPEN: return "Charge port opened ✓";
+            case PORT_CLOSE: return "Charge port closed ✓";
+            case SENTRY_ON: return "Sentry on ✓";
+            case SENTRY_OFF: return "Sentry off ✓";
+            default: return "Done ✓";
+        }
+    }
+
+    @Override
+    public boolean onStopJob(JobParameters params) {
+        return false;
+    }
+}

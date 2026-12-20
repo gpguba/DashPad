@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Trunk: rear of the car (facing right), boot lid raised -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M22.2,17.4 H16.4 M10.7,17.4 H4.6 Q2.2,17.4 2.2,15 V13.2 Q2.2,11.4 4,11.2 M21,13.2 L5.8,5.4 L2.8,8.4" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9"
+        android:pathData="M11,17.4 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 Z" />
+</vector>

@@ -39,6 +39,9 @@ final class CarLink {
         void onState(String state, boolean connected);
 
         void onMessage(byte[] message);
+
+        /** The car's BLE address, once found by a scan (saved for direct connects). */
+        default void onAddress(String address) {}
     }
 
     static final UUID SERVICE = UUID.fromString("00000211-b2d1-43f0-9b88-960cebf8b91e");
@@ -61,6 +64,8 @@ final class CarLink {
     private String wantName;
     private BluetoothDevice device;
     private int attempts;
+    private boolean direct; // connecting by saved address, no scan
+    private static final long DIRECT_MS = 8_000;
 
     CarLink(Context ctx, Listener l) {
         this.ctx = ctx.getApplicationContext();
@@ -82,7 +87,10 @@ final class CarLink {
         return ready;
     }
 
-    void connect(String vin) {
+    private boolean allowScan = true;
+
+    void connect(String vin, String knownAddress, boolean allowScan) {
+        this.allowScan = allowScan;
         h.post(() -> {
             BluetoothManager bm = ctx.getSystemService(BluetoothManager.class);
             BluetoothAdapter a = bm == null ? null : bm.getAdapter();
@@ -91,6 +99,57 @@ final class CarLink {
                 return;
             }
             wantName = localName(vin);
+            if (knownAddress != null && BluetoothAdapter.checkBluetoothAddress(knownAddress)) {
+                // Straight to the car we found before: faster, and works from the background.
+                direct = true;
+                AppLog.add("ble", "connecting to saved address " + knownAddress);
+                open(a.getRemoteDevice(knownAddress));
+                h.postDelayed(directTimeout, DIRECT_MS);
+                return;
+            }
+            if (!allowScan) {
+                state("Car not in range", false);
+                return;
+            }
+            startScan(a);
+        });
+    }
+
+    private final Runnable directTimeout = () -> {
+        if (direct && !ready) {
+            AppLog.add("ble", "saved address didn't answer, scanning");
+            fallBackToScan();
+        }
+    };
+
+    private void fallBackToScan() {
+        direct = false;
+        h.removeCallbacks(directTimeout);
+        if (gatt != null) {
+            try {
+                gatt.disconnect();
+                gatt.close();
+            } catch (Exception ignored) {
+            }
+        }
+        gatt = null;
+        tx = null;
+        attempts = 0;
+        if (!allowScan) {
+            state("Car not in range", false);
+            return;
+        }
+        BluetoothManager bm = ctx.getSystemService(BluetoothManager.class);
+        BluetoothAdapter a = bm == null ? null : bm.getAdapter();
+        if (a == null || !a.isEnabled()) {
+            state("Bluetooth is off", false);
+            return;
+        }
+        startScan(a);
+    }
+
+    private void startScan(BluetoothAdapter a) {
+        {
             scanner = a.getBluetoothLeScanner();
             if (scanner == null) {
                 state("Bluetooth LE scanner unavailable", false);
@@ -107,6 +166,7 @@ final class CarLink {
                         stopScan();
                         AppLog.add("ble", "found car " + r.getDevice().getAddress() + " rssi " + r.getRssi()
                                 + (r.isConnectable() ? "" : " (not connectable: too many BLE devices?)"));
+                        l.onAddress(r.getDevice().getAddress());
                         open(r.getDevice());
                     }
                 }
@@ -125,7 +185,7 @@ final class CarLink {
                 return;
             }
             h.postDelayed(scanTimeout, SCAN_MS);
-        });
+        }
     }
 
     private final Runnable scanTimeout = () -> {
@@ -171,6 +231,10 @@ final class CarLink {
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     AppLog.add("ble", "disconnected (status " + status + ")");
+                    if (!ready && direct) {
+                        fallBackToScan();
+                        return;
+                    }
                     if (!ready && attempts < 2 && device != null && gatt != null) {
                         // Android often fails the first LE connection (status 133): try once more.
                         try {
@@ -270,6 +334,8 @@ final class CarLink {
     private void markReady() {
         if (ready) return;
         ready = true;
+        direct = false;
+        h.removeCallbacks(directTimeout);
         state("Connected to the car", true);
     }
 
@@ -325,6 +391,8 @@ final class CarLink {
 
     void close() {
         h.post(() -> {
+            direct = false;
+            h.removeCallbacks(directTimeout);
             stopScan();
             if (gatt != null) {
                 try {

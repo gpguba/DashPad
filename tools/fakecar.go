@@ -36,6 +36,10 @@ type car struct {
 	respCtr   uint32
 	infoCmds  int
 	portOpen  bool
+	locked    bool
+	trunkOpen bool
+	frunkOpen bool
+	sentry    bool
 	songStart time.Time
 	w         io.Writer
 }
@@ -188,9 +192,19 @@ func (c *car) handle(buf []byte) {
 		if c.portOpen {
 			port = vcsec.ClosureState_E_CLOSURESTATE_OPEN
 		}
+		cl := func(open bool) vcsec.ClosureState_E {
+			if open {
+				return vcsec.ClosureState_E_CLOSURESTATE_OPEN
+			}
+			return vcsec.ClosureState_E_CLOSURESTATE_CLOSED
+		}
+		lock := vcsec.VehicleLockState_E_VEHICLELOCKSTATE_UNLOCKED
+		if c.locked {
+			lock = vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED
+		}
 		b, _ := proto.Marshal(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_VehicleStatus{VehicleStatus: &vcsec.VehicleStatus{
-			ClosureStatuses:    &vcsec.ClosureStatuses{ChargePort: port},
-			VehicleLockState:   vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED,
+			ClosureStatuses:    &vcsec.ClosureStatuses{ChargePort: port, RearTrunk: cl(c.trunkOpen), FrontTrunk: cl(c.frunkOpen)},
+			VehicleLockState:   lock,
 			VehicleSleepStatus: vcsec.VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE,
 		}}})
 		reply.Payload = &universal.RoutableMessage_ProtobufMessageAsBytes{ProtobufMessageAsBytes: b}
@@ -240,7 +254,23 @@ func (c *car) handle(buf []byte) {
 		}
 		fmt.Printf("RX OK infotainment flags=%d: %s\n", m.GetFlags(), prototext.Format(&a))
 		resp := &carserver.Response{ActionStatus: &carserver.ActionStatus{Result: carserver.OperationStatus_E_OPERATIONSTATUS_OK}}
-		if a.GetVehicleAction().GetGetVehicleData() != nil {
+		if gvd := a.GetVehicleAction().GetGetVehicleData(); gvd != nil && gvd.GetGetChargeState() != nil && gvd.GetGetMediaState() == nil {
+			vd := &carserver.VehicleData{
+				ChargeState: &carserver.ChargeState{
+					ChargingState:        &carserver.ChargeState_ChargingState{Type: &carserver.ChargeState_ChargingState_Charging{Charging: &carserver.Void{}}},
+					OptionalBatteryLevel: &carserver.ChargeState_BatteryLevel{BatteryLevel: 78},
+					OptionalBatteryRange: &carserver.ChargeState_BatteryRange{BatteryRange: 256.3},
+				},
+			}
+			if gvd.GetGetClosuresState() != nil {
+				st := &carserver.ClosuresState_SentryModeState{Type: &carserver.ClosuresState_SentryModeState_Off{Off: &carserver.Void{}}}
+				if c.sentry {
+					st = &carserver.ClosuresState_SentryModeState{Type: &carserver.ClosuresState_SentryModeState_Armed{Armed: &carserver.Void{}}}
+				}
+				vd.ClosuresState = &carserver.ClosuresState{SentryModeState: st}
+			}
+			resp.ResponseMsg = &carserver.Response_VehicleData{VehicleData: vd}
+		} else if a.GetVehicleAction().GetGetVehicleData() != nil {
 			if c.songStart.IsZero() {
 				c.songStart = time.Now().Add(-83 * time.Second)
 			}
@@ -261,6 +291,9 @@ func (c *car) handle(buf []byte) {
 				},
 			}}
 		}
+		if sm := a.GetVehicleAction().GetVehicleControlSetSentryModeAction(); sm != nil {
+			c.sentry = sm.GetOn()
+		}
 		if a.GetVehicleAction().GetChargePortDoorOpen() != nil {
 			c.portOpen = true
 		}
@@ -279,6 +312,27 @@ func (c *car) handle(buf []byte) {
 			return
 		}
 		fmt.Printf("RX OK vcsec flags=%d: %s (has RKE=%v)\n", m.GetFlags(), prototext.Format(&u), u.GetSubMessage() != nil)
+		if _, ok := u.GetSubMessage().(*vcsec.UnsignedMessage_RKEAction); ok {
+			switch u.GetRKEAction() {
+			case vcsec.RKEAction_E_RKE_ACTION_LOCK:
+				c.locked = true
+			case vcsec.RKEAction_E_RKE_ACTION_UNLOCK:
+				c.locked = false
+			}
+		}
+		if cm := u.GetClosureMoveRequest(); cm != nil {
+			switch cm.GetRearTrunk() {
+			case vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_MOVE:
+				c.trunkOpen = !c.trunkOpen
+			case vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_OPEN:
+				c.trunkOpen = true
+			case vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_CLOSE:
+				c.trunkOpen = false
+			}
+			if cm.GetFrontTrunk() == vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_MOVE {
+				c.frunkOpen = true
+			}
+		}
 		// Real cars send a status first, then the result.
 		st, _ := proto.Marshal(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_CommandStatus{CommandStatus: &vcsec.CommandStatus{OperationStatus: vcsec.OperationStatus_E_OPERATIONSTATUS_OK}}})
 		c.sendEncrypted(v, reply, st, reqID, m.GetFlags())

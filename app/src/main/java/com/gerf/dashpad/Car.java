@@ -26,6 +26,9 @@ final class Car {
         default void onNotice(boolean ok, String message) {}
     }
 
+    /** Marker for results that shouldn't trigger a widget refresh (status reads themselves). */
+    interface Quiet extends Client.Result {}
+
     /** Step-by-step progress for a longer action (shortcuts show it). */
     interface Progress {
         void step(String s);
@@ -50,6 +53,7 @@ final class Car {
     private final List<Client.Result> onDown = new ArrayList<>();
     private CarLink link;
     private Client client;
+    private boolean noScan;
     String linkState = "Not connected";
     boolean linkUp, vcsecReady, infoReady;
     private final Runnable idle = () -> {
@@ -69,8 +73,12 @@ final class Car {
     }
 
     void setVin(String v) {
-        prefs.edit().putString("vin", v).apply();
+        prefs.edit().putString("vin", v).remove("addr").apply();
         disconnect();
+    }
+
+    String savedAddress() {
+        return prefs.getString("addr", null);
     }
 
     static boolean validVin(String v) {
@@ -137,6 +145,11 @@ final class Car {
                 Client c = client;
                 if (c != null) c.onMessage(message);
             }
+
+            @Override
+            public void onAddress(String address) {
+                prefs.edit().putString("addr", address).apply();
+            }
         });
         client = new Client(key, vin, msg -> {
             CarLink l = link;
@@ -167,7 +180,8 @@ final class Car {
                 });
             }
         }, ex);
-        link.connect(vin);
+        link.connect(vin, savedAddress(), !noScan);
+        noScan = false;
         changed();
     }
 
@@ -194,6 +208,21 @@ final class Car {
             }
         }
         changed();
+    }
+
+    /** The next connection uses only the saved address (background status checks). */
+    void noScanNextConnect() {
+        noScan = true;
+    }
+
+    /** Drop the link after background work, unless a screen is using it. */
+    void releaseIfUnused() {
+        main.post(() -> {
+            if (listeners.isEmpty() && linkUp) {
+                AppLog.add("car", "widget done, disconnecting");
+                disconnect();
+            }
+        });
     }
 
     void disconnect() {
@@ -343,12 +372,67 @@ final class Car {
         }, r);
     }
 
+    /** VCSEC vehicle status (locks, doors, trunk, frunk, charge port); answers while the car sleeps. */
+    void vehicleStatus(Client.Reply r) {
+        connect(() -> client.queryVcsec(Cmd.vcsecStatus(), "car status",
+                (ok, msg, payload) -> main.post(() -> r.done(ok, msg, payload))),
+                (ok, msg) -> r.done(false, msg, null));
+    }
+
+    /** Battery etc. Needs the car awake: wakes it only if {@code wake}. */
+    void chargeState(boolean wake, Client.Reply r) {
+        connect(() -> {
+            Client c = client;
+            if (c == null) {
+                r.done(false, "Disconnected", null);
+                return;
+            }
+            byte[] req = com.gerf.dashpad.tesla.CarState.chargeRequest();
+            if (!wake) {
+                c.request(Client.INFOTAINMENT, req, "charge state", true,
+                        (ok, msg, p) -> main.post(() -> r.done(ok, msg, p)));
+                return;
+            }
+            c.send(Client.VCSEC, Cmd.rke(Cmd.RKE_WAKE), "wake", (ok, msg) -> {
+                if (!ok) main.post(() -> r.done(false, msg, null));
+                else main.post(() -> chargeRetry(req, r, 5));
+            });
+        }, (ok, msg) -> r.done(false, msg, null));
+    }
+
+    private void chargeRetry(byte[] req, Client.Reply r, int left) {
+        Client c = client;
+        if (c == null) {
+            r.done(false, "Disconnected", null);
+            return;
+        }
+        c.request(Client.INFOTAINMENT, req, "charge state", true, (ok, msg, p) -> main.post(() -> {
+            if (ok || left <= 1 || !asleep(msg)) r.done(ok, msg, p);
+            else main.postDelayed(() -> chargeRetry(req, r, left - 1), 1500);
+        }));
+    }
+
+    private final Runnable widgetRefresh = this::refreshWidget;
+
+    private void refreshWidget() {
+        CarStatus.refresh(ctx, false, false, null);
+    }
+
+    /** After a command that changes the car, refresh the widget's status (no wake). */
+    void commandDone(boolean ok) {
+        if (ok && CarWidget.hasWidgets(ctx)) {
+            main.removeCallbacks(widgetRefresh);
+            main.postDelayed(widgetRefresh, 900);
+        }
+    }
+
     private void step(Progress pr, String s) {
         if (pr != null) main.post(() -> pr.step(s));
     }
 
     private void post(Client.Result r, boolean ok, String msg) {
         touch();
+        if (r != null && !(r instanceof Quiet)) commandDone(ok);
         main.post(() -> {
             if (r != null) r.done(ok, msg);
         });
