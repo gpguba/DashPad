@@ -194,6 +194,11 @@ final class Car {
             onUp.clear();
             onDown.clear();
             for (Runnable r : run) r.run();
+            // Any connection (app, shortcut or widget) also freshens the widget's status and battery.
+            if (CarWidget.hasWidgets(ctx)) {
+                main.removeCallbacks(widgetRefresh);
+                main.postDelayed(widgetRefresh, 1500);
+            }
         }
         if (!connected) {
             if (client != null) client.reset("Bluetooth link dropped");
