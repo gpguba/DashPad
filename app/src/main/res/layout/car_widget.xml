@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4x1. Left, like the Tesla app: car name + time since the last reading (ticking), battery
-     (fill + % inside) and range, the car's street address, and a status line after a button
-     press. Right: the five icons. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 4x1. Left, like the Tesla app: car name, battery (fill + % inside) and range, the car's
+     street address, and a status line after a button press. Right: the five icons. Bottom-right
+     corner: time since the last reading (ticking). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
+    android:background="@drawable/widget_bg">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="14dp"
@@ -20,45 +24,16 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/w_name"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:baselineAligned="true"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/w_name"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="Model 3"
-                android:textColor="#FFFFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <Chronometer
-                android:id="@+id/w_ago"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:format="%s ago"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:textColor="#FF8A8D93"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/w_ago_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:textColor="#FF8A8D93"
-                android:textSize="11sp"
-                android:visibility="gone" />
-        </LinearLayout>
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="Model 3"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -166,3 +141,34 @@
         android:scaleType="fitCenter"
         android:src="@drawable/ic_w_trunk" />
 </LinearLayout>
+
+    <!-- Time since the last reading, bottom-right corner (ticks by itself) -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="5dp"
+        android:orientation="horizontal">
+
+        <Chronometer
+            android:id="@+id/w_ago"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format="%s ago"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="#FF8A8D93"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/w_ago_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="#FF8A8D93"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>

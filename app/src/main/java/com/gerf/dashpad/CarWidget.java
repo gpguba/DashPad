@@ -159,8 +159,11 @@ public class CarWidget extends AppWidgetProvider {
         v.setTextViewText(R.id.w_range, km >= 0 ? km + " km" : "-- km");
 
         String addr = s.getString("address", null);
-        v.setTextViewText(R.id.w_addr, !has ? "Tap to update" : addr != null ? addr : "");
-        v.setViewVisibility(R.id.w_addr, !has || addr != null ? View.VISIBLE : View.GONE);
+        String where = addr != null ? addr
+                : s.getLong("locAt", 0) > 0 ? String.format(Locale.US, "%.4f, %.4f", s.getFloat("lat", 0), s.getFloat("lon", 0))
+                : "No location yet";
+        v.setTextViewText(R.id.w_addr, !has ? "Tap to update" : where);
+        v.setViewVisibility(R.id.w_addr, View.VISIBLE);
 
         String confirm = now < s.getLong("confirmUntil", 0) ? s.getString("confirm", "") : "";
         String busy = CarStatus.busy(c);

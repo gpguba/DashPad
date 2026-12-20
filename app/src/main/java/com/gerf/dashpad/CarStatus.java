@@ -65,6 +65,17 @@ final class CarStatus {
             AppLog.add("widget", "battery+sentry read: " + (ok ? (ch == null ? "no vehicle data" : "battery "
                     + ch.battery + " sentry " + ch.sentry + (Double.isNaN(ch.lat) ? " no location" : " location ok"))
                     : msg));
+            if (got && Double.isNaN(ch.lat)) {
+                // Battery/Sentry came back but no position: ask for the location on its own.
+                car.infoRequest(CarState.locationRequest(), "location", Car.NO_WAKE, (okL, mL, pL) -> {
+                    CarState.Charge sl = okL ? CarState.charge(pL) : null;
+                    save(c, sl);
+                    AppLog.add("widget", "location read: " + (okL ? (sl == null || Double.isNaN(sl.lat)
+                            ? "car didn't send a position" : "ok") : mL));
+                    done.done(true);
+                });
+                return;
+            }
             if (got || (!ok && msg != null && msg.startsWith("No reply"))) {
                 done.done(got);
                 return;
@@ -162,6 +173,58 @@ final class CarStatus {
         }
     }
 
+    /**
+     * If the car didn't send its position just now, use this phone's: DashPad only reaches the
+     * car within Bluetooth range (about 9 m), so it's the same street. Android only gives the
+     * phone's location in the background with "Allow all the time"; otherwise this works while
+     * DashPad or a shortcut is on screen.
+     */
+    static void phoneLocationIfNeeded(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        if (System.currentTimeMillis() - p(c).getLong("locAt", 0) < 60_000) return; // car just sent one
+        if (c.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && c.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            AppLog.add("widget", "no car position and no location permission");
+            return;
+        }
+        android.location.LocationManager lm = c.getSystemService(android.location.LocationManager.class);
+        if (lm == null) return;
+        android.location.Location best = null;
+        for (String prov : new String[] {android.location.LocationManager.FUSED_PROVIDER,
+                android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER}) {
+            try {
+                android.location.Location l = lm.getLastKnownLocation(prov);
+                if (l != null && System.currentTimeMillis() - l.getTime() < 2 * 60_000
+                        && (best == null || l.getAccuracy() < best.getAccuracy())) best = l;
+            } catch (Exception ignored) {
+            }
+        }
+        if (best != null) {
+            usePhoneLocation(c, best);
+            return;
+        }
+        try {
+            String prov = lm.isProviderEnabled(android.location.LocationManager.FUSED_PROVIDER)
+                    ? android.location.LocationManager.FUSED_PROVIDER : android.location.LocationManager.NETWORK_PROVIDER;
+            lm.getCurrentLocation(prov, null, c.getMainExecutor(), l -> {
+                if (l != null) usePhoneLocation(c, l);
+                else AppLog.add("widget", "phone location unavailable (DashPad not on screen?)");
+            });
+        } catch (Exception e) {
+            AppLog.add("widget", "phone location failed: " + e.getMessage());
+        }
+    }
+
+    private static void usePhoneLocation(Context c, android.location.Location l) {
+        if (l.hasAccuracy() && l.getAccuracy() > 150) return; // too rough to name a street
+        AppLog.add("widget", "using the phone's position (car didn't send one), ±" + Math.round(l.getAccuracy()) + " m");
+        p(c).edit().putFloat("lat", (float) l.getLatitude()).putFloat("lon", (float) l.getLongitude())
+                .putLong("locAt", System.currentTimeMillis()).apply();
+        geocode(c, l.getLatitude(), l.getLongitude());
+    }
+
     /** "89 Station Road" -> "89 Station Rd"; falls back to the place name or suburb. */
     static String shortAddress(android.location.Address a) {
         String street = a.getThoroughfare();
@@ -220,6 +283,7 @@ final class CarStatus {
                     || p(c).getInt("sentry", -1) < 0;
             boolean wakeOk = wake && stale;
             if (asleep && !wakeOk) {
+                phoneLocationIfNeeded(c);
                 finish(c, done, true);
                 return;
             }
@@ -227,8 +291,10 @@ final class CarStatus {
                 setBusy(c, "Reading car…");
                 CarWidget.updateAll(c);
             }
-            readInfo(c, car, wakeOk ? (asleep ? Car.WAKE_FIRST : Car.WAKE_IF_NEEDED) : Car.NO_WAKE,
-                    ok2 -> finish(c, done, true));
+            readInfo(c, car, wakeOk ? (asleep ? Car.WAKE_FIRST : Car.WAKE_IF_NEEDED) : Car.NO_WAKE, ok2 -> {
+                phoneLocationIfNeeded(c);
+                finish(c, done, true);
+            });
         });
     }
 }

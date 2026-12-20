@@ -42,6 +42,7 @@ final class RemotePage extends ScrollView implements Car.Listener {
     private MediaInfo np;
     private long npAt;
     private boolean polling, volDragging;
+    private Button bgLoc;
 
     RemotePage(Activity a) {
         super(a);
@@ -96,6 +97,11 @@ final class RemotePage extends ScrollView implements Car.Listener {
         keyInfo = Ui.text(a, "", 12, Ui.DIM, false);
         keyInfo.setPadding(0, Ui.dp(a, 8), 0, 0);
         setup.addView(keyInfo);
+        bgLoc = Ui.button(a, "Widget address: allow location all the time", Ui.CARD2, v -> askBackgroundLocation());
+        bgLoc.setTextSize(13);
+        LinearLayout.LayoutParams bl2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 44));
+        bl2.topMargin = Ui.dp(a, 8);
+        setup.addView(bgLoc, bl2);
         c.addView(setup);
 
         // ---- media
@@ -304,6 +310,22 @@ final class RemotePage extends ScrollView implements Car.Listener {
                 .setNegativeButton("Cancel", null).show());
     }
 
+    /**
+     * If the car doesn't share its GPS position, the widget uses this phone's (it's within
+     * Bluetooth range of the car). From the widget that runs in the background, which Android
+     * only allows with "Allow all the time".
+     */
+    private void askBackgroundLocation() {
+        new AlertDialog.Builder(a).setTitle("Car address on the widget")
+                .setMessage("If your car doesn't share its GPS position over Bluetooth, DashPad uses this phone's "
+                        + "position while it's next to the car (within about 9 m) to show the street address.\n\n"
+                        + "Widget taps run in the background, so Android needs location set to \"Allow all the time\". "
+                        + "It's only read when the phone is talking to the car, never on its own.")
+                .setPositiveButton("Open setting", (d, w) -> a.requestPermissions(
+                        new String[] {android.Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 7))
+                .setNegativeButton("Not now", null).show();
+    }
+
     private void chargePort(int what) {
         if (!Car.validVin(car.vin())) {
             show(false, "Enter and save the car's VIN first.");
@@ -486,6 +508,9 @@ final class RemotePage extends ScrollView implements Car.Listener {
                 ? " · security " + (car.vcsecReady ? "✓" : "–") + " · infotainment " + (car.infoReady ? "✓" : "–")
                 : "";
         keyInfo.setText("Phone key " + KeyHolder.fingerprint(k) + " in " + k.where() + sessions);
+        boolean bg = a.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        bgLoc.setVisibility(bg || !CarWidget.hasWidgets(a) ? GONE : VISIBLE);
     }
 
     @Override
