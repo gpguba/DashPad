@@ -80,7 +80,7 @@
         android:layout_weight="1"
         android:background="@drawable/widget_icon_idle"
         android:contentDescription="Frunk"
-        android:padding="9dp"
+        android:padding="10dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_w_frunk" />
 
@@ -91,7 +91,7 @@
         android:layout_weight="1"
         android:background="@drawable/widget_icon_idle"
         android:contentDescription="Trunk"
-        android:padding="9dp"
+        android:padding="10dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_w_trunk" />
 </LinearLayout>
