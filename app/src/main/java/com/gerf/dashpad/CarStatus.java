@@ -78,7 +78,7 @@ final class CarStatus {
             boolean batteryOld = System.currentTimeMillis() - p(c).getLong("batteryAt", 0) > BATTERY_STALE_MS;
             if (awake || (wake && batteryOld)) {
                 if (!awake) {
-                    setBusy(c, "Waking the car for the battery…");
+                    setBusy(c, "Waking car…");
                     CarWidget.updateAll(c);
                 }
                 car.chargeState(!awake, (ok2, msg2, p2) -> {

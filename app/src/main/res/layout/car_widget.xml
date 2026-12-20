@@ -1,132 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 4x1: battery + status on the left (tap to refresh), then the five Tesla-style icons. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
-    android:orientation="vertical"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
     android:paddingStart="14dp"
-    android:paddingTop="12dp"
-    android:paddingEnd="8dp"
-    android:paddingBottom="10dp">
+    android:paddingTop="4dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="4dp">
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:id="@+id/w_head"
+        android:layout_width="86dp"
+        android:layout_height="match_parent"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <LinearLayout
-            android:id="@+id/w_head"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/w_battery"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="—"
-                android:textColor="#FFFFFFFF"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/w_lock"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="Tap ↻ near the car"
-                android:textColor="#FF8A8D93"
-                android:textSize="13sp" />
-        </LinearLayout>
+        android:orientation="vertical">
 
         <TextView
-            android:id="@+id/w_refresh"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:contentDescription="Refresh"
-            android:gravity="center"
-            android:text="↻"
+            android:id="@+id/w_battery"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:text="--%"
+            android:textColor="#FFFFFFFF"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/w_lock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Tap to update"
             android:textColor="#FF8A8D93"
-            android:textSize="22sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/w_msg"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        android:textColor="#FF8A8D93"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
+    <ImageView
+        android:id="@+id/i_port"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
         android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:minHeight="52dp"
-        android:orientation="horizontal">
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Charge port"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_bolt" />
 
-        <ImageView
-            android:id="@+id/i_port"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_icon_idle"
-            android:contentDescription="Charge port"
-            android:padding="13dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_w_bolt" />
+    <ImageView
+        android:id="@+id/i_sentry"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Sentry Mode"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_sentry" />
 
-        <ImageView
-            android:id="@+id/i_sentry"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_icon_idle"
-            android:contentDescription="Sentry Mode"
-            android:padding="13dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_w_sentry" />
+    <ImageView
+        android:id="@+id/i_lock"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Lock"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_lock" />
 
-        <ImageView
-            android:id="@+id/i_lock"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_icon_idle"
-            android:contentDescription="Lock"
-            android:padding="13dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_w_lock" />
+    <ImageView
+        android:id="@+id/i_frunk"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Frunk"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_frunk" />
 
-        <ImageView
-            android:id="@+id/i_frunk"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_icon_idle"
-            android:contentDescription="Frunk"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_w_frunk" />
-
-        <ImageView
-            android:id="@+id/i_trunk"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_icon_idle"
-            android:contentDescription="Trunk"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_w_trunk" />
-    </LinearLayout>
+    <ImageView
+        android:id="@+id/i_trunk"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Trunk"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_trunk" />
 </LinearLayout>

@@ -76,7 +76,7 @@ public class WidgetJob extends JobService {
         }
         Car car = Car.get(c);
         if (!Car.validVin(car.vin())) {
-            CarStatus.setMessage(c, false, "Open DashPad and save the VIN");
+            CarStatus.setMessage(c, false, "Set VIN in app");
             CarWidget.updateAll(c);
             return false;
         }
@@ -145,11 +145,11 @@ public class WidgetJob extends JobService {
         switch (act) {
             case LOCK: return "Locked ✓";
             case UNLOCK: return "Unlocked ✓";
-            case TRUNK_OPEN: return "Trunk opened ✓";
+            case TRUNK_OPEN: return "Trunk open ✓";
             case TRUNK_CLOSE: return "Trunk closed ✓";
-            case FRUNK_OPEN: return "Frunk opened ✓";
-            case PORT_OPEN: return "Charge port opened ✓";
-            case PORT_CLOSE: return "Charge port closed ✓";
+            case FRUNK_OPEN: return "Frunk open ✓";
+            case PORT_OPEN: return "Port open ✓";
+            case PORT_CLOSE: return "Port closed ✓";
             case SENTRY_ON: return "Sentry on ✓";
             case SENTRY_OFF: return "Sentry off ✓";
             default: return "Done ✓";

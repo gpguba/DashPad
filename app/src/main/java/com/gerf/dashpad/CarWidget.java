@@ -55,26 +55,26 @@ public class CarWidget extends AppWidgetProvider {
         if (a == null) return;
         switch (a) {
             case A_REFRESH:
-                start(c, WidgetJob.REFRESH, "Checking the car…");
+                start(c, WidgetJob.REFRESH, "Checking…");
                 break;
             case A_LOCK:
                 if (CarStatus.locked(c)) confirmThen(c, WidgetJob.UNLOCK, "Unlocking…");
                 else start(c, WidgetJob.LOCK, "Locking…");
                 break;
             case A_TRUNK:
-                if (CarStatus.open(c, "trunk")) start(c, WidgetJob.TRUNK_CLOSE, "Closing the trunk…");
-                else confirmThen(c, WidgetJob.TRUNK_OPEN, "Opening the trunk…");
+                if (CarStatus.open(c, "trunk")) start(c, WidgetJob.TRUNK_CLOSE, "Closing trunk…");
+                else confirmThen(c, WidgetJob.TRUNK_OPEN, "Opening trunk…");
                 break;
             case A_FRUNK:
-                confirmThen(c, WidgetJob.FRUNK_OPEN, "Opening the frunk…");
+                confirmThen(c, WidgetJob.FRUNK_OPEN, "Opening frunk…");
                 break;
             case A_PORT:
-                if (CarStatus.open(c, "chargePort")) start(c, WidgetJob.PORT_CLOSE, "Closing the charge port…");
-                else start(c, WidgetJob.PORT_OPEN, "Opening the charge port…");
+                if (CarStatus.open(c, "chargePort")) start(c, WidgetJob.PORT_CLOSE, "Closing port…");
+                else start(c, WidgetJob.PORT_OPEN, "Opening port…");
                 break;
             case A_SENTRY:
-                if (CarStatus.p(c).getInt("sentry", -1) == 1) start(c, WidgetJob.SENTRY_OFF, "Turning Sentry off…");
-                else start(c, WidgetJob.SENTRY_ON, "Turning Sentry on…");
+                if (CarStatus.p(c).getInt("sentry", -1) == 1) start(c, WidgetJob.SENTRY_OFF, "Sentry off…");
+                else start(c, WidgetJob.SENTRY_ON, "Sentry on…");
                 break;
             default:
                 break;
@@ -133,43 +133,31 @@ public class CarWidget extends AppWidgetProvider {
         int lock = s.getInt("lock", -1);
         boolean locked = lock == CarState.LOCKED || lock == CarState.INTERNAL_LOCKED;
 
-        // headline: battery, then lock + time
+        // left block: battery %, then one short line (range + time, or what's happening)
         int bat = s.getInt("battery", -1);
-        if (bat >= 0) {
-            int km = s.getInt("rangeKm", -1);
-            boolean oldBat = now - s.getLong("batteryAt", 0) > 30 * 60_000;
-            String t = bat + "%" + (km >= 0 ? "  " + km + " km" : "");
-            if (s.getBoolean("charging", false) && !oldBat) t += " · charging";
-            v.setTextViewText(R.id.w_battery, t);
-            v.setTextColor(R.id.w_battery, bat <= 20 ? Ui.BAD : WHITE);
-        } else {
-            v.setTextViewText(R.id.w_battery, "DashPad");
-            v.setTextColor(R.id.w_battery, WHITE);
-        }
-        if (!has) {
-            v.setTextViewText(R.id.w_lock, "Tap ↻ near the car");
-        } else {
-            String line = (locked ? "Locked" : "Unlocked") + " · " + time(s.getLong("statusAt", 0));
-            if (bat >= 0 && now - s.getLong("batteryAt", 0) > 30 * 60_000)
-                line += " · battery " + ago(s.getLong("batteryAt", 0));
-            v.setTextViewText(R.id.w_lock, line);
-        }
+        boolean oldBat = now - s.getLong("batteryAt", 0) > 30 * 60_000;
+        v.setTextViewText(R.id.w_battery, bat >= 0 ? bat + "%" : "--%");
+        v.setTextColor(R.id.w_battery, bat < 0 ? GREY : bat <= 20 ? Ui.BAD
+                : s.getBoolean("charging", false) && !oldBat ? Ui.GOOD : WHITE);
 
-        // message line: work in progress, last result, tap-again hint, or an open door
         String confirm = now < s.getLong("confirmUntil", 0) ? s.getString("confirm", "") : "";
         String busy = CarStatus.busy(c);
         String msg = s.getString("msg", null);
         long msgAt = s.getLong("msgAt", 0);
+        int km = s.getInt("rangeKm", -1);
         if (!confirm.isEmpty()) {
-            message(v, "Tap again to " + verb(confirm), Ui.ACCENT);
+            line(v, "Tap again", Ui.ACCENT);
         } else if (busy != null) {
-            message(v, busy, Ui.ACCENT);
-        } else if (msg != null && now - msgAt < 10 * 60_000) {
-            message(v, msg, s.getBoolean("msgOk", true) ? Ui.GOOD : Ui.BAD);
+            line(v, busy, Ui.ACCENT);
+        } else if (msg != null && now - msgAt < 2 * 60_000) {
+            boolean ok = s.getBoolean("msgOk", true);
+            line(v, ok ? msg : shortError(msg), ok ? Ui.GOOD : Ui.BAD);
         } else if (has && s.getBoolean("doorOpen", false)) {
-            message(v, "A door is open", Ui.WARN);
+            line(v, "Door open", Ui.WARN);
+        } else if (!has) {
+            line(v, "Tap to update", GREY);
         } else {
-            v.setViewVisibility(R.id.w_msg, View.GONE);
+            line(v, (km >= 0 ? km + " km · " : "") + time(s.getLong("statusAt", 0)), GREY);
         }
 
         // icons: white = on / open / locked, grey = off / closed, faint = not known yet
@@ -184,21 +172,33 @@ public class CarWidget extends AppWidgetProvider {
         icon(v, R.id.i_trunk, has ? CarState.isOpen(s.getInt("trunk", 0)) : null, WidgetJob.TRUNK_OPEN.equals(confirm),
                 "Trunk " + (CarState.isOpen(s.getInt("trunk", 0)) ? "open" : "closed"));
 
-        v.setOnClickPendingIntent(R.id.w_refresh, tap(c, A_REFRESH, 1));
+        v.setOnClickPendingIntent(R.id.w_head, tap(c, A_REFRESH, 1));
         v.setOnClickPendingIntent(R.id.i_lock, tap(c, A_LOCK, 2));
         v.setOnClickPendingIntent(R.id.i_trunk, tap(c, A_TRUNK, 3));
         v.setOnClickPendingIntent(R.id.i_frunk, tap(c, A_FRUNK, 4));
         v.setOnClickPendingIntent(R.id.i_port, tap(c, A_PORT, 5));
         v.setOnClickPendingIntent(R.id.i_sentry, tap(c, A_SENTRY, 7));
-        Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        v.setOnClickPendingIntent(R.id.w_head, PendingIntent.getActivity(c, 6, open, PendingIntent.FLAG_IMMUTABLE));
         return v;
     }
 
-    private static void message(RemoteViews v, String text, int color) {
-        v.setTextViewText(R.id.w_msg, text);
-        v.setTextColor(R.id.w_msg, color);
-        v.setViewVisibility(R.id.w_msg, View.VISIBLE);
+    private static void line(RemoteViews v, String text, int color) {
+        v.setTextViewText(R.id.w_lock, text);
+        v.setTextColor(R.id.w_lock, color);
+    }
+
+    /** Errors trimmed to fit the widget's one short line (the Log tab has the full text). */
+    private static String shortError(String m) {
+        if (m == null) return "Failed";
+        String l = m.toLowerCase(Locale.US);
+        if (l.contains("not found") || l.contains("not in range") || l.contains("disconnected")
+                || l.contains("dropped")) return "Out of range";
+        if (l.contains("bluetooth is off")) return "Bluetooth off";
+        if (l.contains("no reply")) return "No reply";
+        if (l.contains("vin")) return "Set VIN in app";
+        if (l.contains("allow nearby")) return "Open DashPad";
+        if (m.startsWith("Car said no: ")) return m.substring(13);
+        if (m.startsWith("Car refused: ")) return m.substring(13);
+        return m;
     }
 
     /** on: true = white, false = grey, null = not known yet (faint). armed: waiting for a second tap. */
