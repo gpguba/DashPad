@@ -132,18 +132,40 @@ public class CarWidget extends AppWidgetProvider {
         int lock = s.getInt("lock", -1);
         boolean locked = lock == CarState.LOCKED || lock == CarState.INTERNAL_LOCKED;
 
-        // left block: battery %, then one short line (range + time, or what's happening)
+        // left side, like the Tesla app: name + time since the reading, battery + range,
+        // street address, and a status line while something is happening
+        v.setTextViewText(R.id.w_name, modelName(Car.get(c).vin()));
+        long statusAt = s.getLong("statusAt", 0);
+        if (!has) {
+            v.setViewVisibility(R.id.w_ago, View.GONE);
+            v.setViewVisibility(R.id.w_ago_text, View.GONE);
+        } else if (now - statusAt < DateUtils.DAY_IN_MILLIS) {
+            // Ticks on its own: "00:42 ago", "1:02:13 ago".
+            long base = android.os.SystemClock.elapsedRealtime() - (now - statusAt);
+            v.setChronometer(R.id.w_ago, base, "%s ago", true);
+            v.setViewVisibility(R.id.w_ago, View.VISIBLE);
+            v.setViewVisibility(R.id.w_ago_text, View.GONE);
+        } else {
+            v.setTextViewText(R.id.w_ago_text, time(statusAt));
+            v.setViewVisibility(R.id.w_ago, View.GONE);
+            v.setViewVisibility(R.id.w_ago_text, View.VISIBLE);
+        }
+
         int bat = s.getInt("battery", -1);
-        boolean oldBat = now - s.getLong("batteryAt", 0) > 30 * 60_000;
-        v.setTextViewText(R.id.w_battery, bat >= 0 ? bat + "%" : "--%");
-        v.setTextColor(R.id.w_battery, bat < 0 ? GREY : bat <= 20 ? Ui.BAD
-                : s.getBoolean("charging", false) && !oldBat ? Ui.GOOD : WHITE);
+        boolean charging = s.getBoolean("charging", false) && now - s.getLong("batteryAt", 0) < 30 * 60_000;
+        v.setImageViewBitmap(R.id.w_batt, battery(c, bat, charging));
+        v.setContentDescription(R.id.w_batt, bat >= 0 ? "Battery " + bat + "%" : "Battery unknown");
+        int km = s.getInt("rangeKm", -1);
+        v.setTextViewText(R.id.w_range, km >= 0 ? km + " km" : "-- km");
+
+        String addr = s.getString("address", null);
+        v.setTextViewText(R.id.w_addr, !has ? "Tap to update" : addr != null ? addr : "");
+        v.setViewVisibility(R.id.w_addr, !has || addr != null ? View.VISIBLE : View.GONE);
 
         String confirm = now < s.getLong("confirmUntil", 0) ? s.getString("confirm", "") : "";
         String busy = CarStatus.busy(c);
         String msg = s.getString("msg", null);
         long msgAt = s.getLong("msgAt", 0);
-        int km = s.getInt("rangeKm", -1);
         if (!confirm.isEmpty()) {
             line(v, "Tap again", Ui.ACCENT);
         } else if (busy != null) {
@@ -153,10 +175,8 @@ public class CarWidget extends AppWidgetProvider {
             line(v, ok ? msg : shortError(msg), ok ? Ui.GOOD : Ui.BAD);
         } else if (has && s.getBoolean("doorOpen", false)) {
             line(v, "Door open", Ui.WARN);
-        } else if (!has) {
-            line(v, "Tap to update", GREY);
         } else {
-            line(v, (km >= 0 ? km + " km · " : "") + time(s.getLong("statusAt", 0)), GREY);
+            v.setViewVisibility(R.id.w_status, View.GONE);
         }
 
         // icons: white = on / open / locked, grey = off / closed, faint = not known yet
@@ -183,8 +203,66 @@ public class CarWidget extends AppWidgetProvider {
     }
 
     private static void line(RemoteViews v, String text, int color) {
-        v.setTextViewText(R.id.w_lock, text);
-        v.setTextColor(R.id.w_lock, color);
+        v.setTextViewText(R.id.w_status, text);
+        v.setTextColor(R.id.w_status, color);
+        v.setViewVisibility(R.id.w_status, View.VISIBLE);
+    }
+
+    /** "Model 3" from the VIN's model letter (5YJ3… → Model 3). */
+    static String modelName(String vin) {
+        if (vin == null || vin.length() < 4) return "Tesla";
+        switch (vin.charAt(3)) {
+            case '3': return "Model 3";
+            case 'Y': return "Model Y";
+            case 'S': return "Model S";
+            case 'X': return "Model X";
+            case 'C': return "Cybertruck";
+            default: return "Tesla";
+        }
+    }
+
+    /**
+     * Battery like the Tesla app (dark body, lighter fill, small nub) filled to the real level,
+     * with the % inside: dark text over the fill, light text over the empty part.
+     */
+    static android.graphics.Bitmap battery(Context c, int pct, boolean charging) {
+        float d = c.getResources().getDisplayMetrics().density;
+        int w = Math.round(38 * d), h = Math.round(17 * d);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas cv = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        float nubW = 2.5f * d, gap = 1.2f * d, r = 3.5f * d;
+        android.graphics.RectF body = new android.graphics.RectF(0, 0, w - nubW - gap, h);
+        p.setColor(0xFF3A3C40);
+        cv.drawRoundRect(body, r, r, p);
+        cv.drawRoundRect(new android.graphics.RectF(w - nubW, h * 0.3f, w, h * 0.7f), nubW / 2, nubW / 2, p);
+        float level = pct < 0 ? 0 : Math.max(0, Math.min(100, pct)) / 100f;
+        int fill = pct >= 0 && pct <= 20 ? RED : charging ? Ui.GOOD : 0xFFC9CBCE;
+        float fx = body.width() * level;
+        if (fx > 0) {
+            cv.save();
+            cv.clipRect(0, 0, fx, h);
+            p.setColor(fill);
+            cv.drawRoundRect(body, r, r, p);
+            cv.restore();
+        }
+        String t = pct >= 0 ? pct + "%" : "--";
+        android.graphics.Paint tp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        tp.setTextSize(10.5f * d);
+        tp.setFakeBoldText(true);
+        tp.setTextAlign(android.graphics.Paint.Align.CENTER);
+        float tx = body.centerX(), ty = body.centerY() - (tp.descent() + tp.ascent()) / 2;
+        cv.save();
+        cv.clipRect(0, 0, fx, h);
+        tp.setColor(0xFF17181A);
+        cv.drawText(t, tx, ty, tp);
+        cv.restore();
+        cv.save();
+        cv.clipRect(fx, 0, w, h);
+        tp.setColor(0xFFE6E8EB);
+        cv.drawText(t, tx, ty, tp);
+        cv.restore();
+        return b;
     }
 
     /** Errors trimmed to fit the widget's one short line (the Log tab has the full text). */

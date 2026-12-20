@@ -70,6 +70,10 @@ public class TestCar {
         check("battery 78%, charging, 256.3 mi", ch != null && ch.battery == 78 && ch.charging
                 && Math.abs(ch.rangeMiles - 256.3f) < 0.01);
         check("sentry starts off", ch != null && ch.sentry == 0);
+        check("location -37.8136, 144.9631", ch != null && Math.abs(ch.lat + 37.8136) < 1e-4
+                && Math.abs(ch.lon - 144.9631) < 1e-4);
+        CarState.Charge lOnly = charge(c, CarState.locationRequest());
+        check("location-only request", lOnly != null && !Double.isNaN(lOnly.lat) && lOnly.battery == -1);
         info(c, "sentry on", Cmd.sentry(true), true);
         check("sentry now on", charge(c).sentry == 1);
         CarState.Charge sOnly = charge(c, CarState.closuresRequest());
@@ -135,7 +139,7 @@ public class TestCar {
         l.await(15, TimeUnit.SECONDS);
         CarState.Charge ch = out[0];
         System.out.println("      [test] charge " + (ch == null ? "null" : ch.battery + "% charging=" + ch.charging
-                + " range=" + ch.rangeMiles + " sentry=" + ch.sentry));
+                + " range=" + ch.rangeMiles + " sentry=" + ch.sentry + " at " + ch.lat + "," + ch.lon));
         return ch;
     }
 

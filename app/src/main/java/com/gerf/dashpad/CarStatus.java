@@ -63,7 +63,8 @@ final class CarStatus {
             CarState.Charge ch = ok ? CarState.charge(p) : null;
             boolean got = save(c, ch);
             AppLog.add("widget", "battery+sentry read: " + (ok ? (ch == null ? "no vehicle data" : "battery "
-                    + ch.battery + " sentry " + ch.sentry) : msg));
+                    + ch.battery + " sentry " + ch.sentry + (Double.isNaN(ch.lat) ? " no location" : " location ok"))
+                    : msg));
             if (got || (!ok && msg != null && msg.startsWith("No reply"))) {
                 done.done(got);
                 return;
@@ -76,7 +77,13 @@ final class CarStatus {
                     CarState.Charge s3 = ok3 ? CarState.charge(p3) : null;
                     boolean g3 = save(c, s3);
                     AppLog.add("widget", "battery read: " + (ok3 ? (s3 == null ? "no data" : s3.battery + "%") : m3));
-                    done.done(g3 || (s2 != null && s2.sentry >= 0));
+                    car.infoRequest(CarState.locationRequest(), "location", Car.NO_WAKE, (ok4, m4, p4) -> {
+                        CarState.Charge s4 = ok4 ? CarState.charge(p4) : null;
+                        save(c, s4);
+                        AppLog.add("widget", "location read: " + (ok4 ? (s4 == null || Double.isNaN(s4.lat)
+                                ? "no data" : "ok") : m4));
+                        done.done(g3 || (s2 != null && s2.sentry >= 0));
+                    });
                 });
             });
         });
@@ -97,8 +104,83 @@ final class CarStatus {
                     .putLong("batteryAt", System.currentTimeMillis());
             any = true;
         }
+        boolean hasLoc = !Double.isNaN(ch.lat) && !Double.isNaN(ch.lon);
+        if (hasLoc) {
+            e.putFloat("lat", (float) ch.lat).putFloat("lon", (float) ch.lon).putLong("locAt", System.currentTimeMillis());
+            any = true;
+        }
         e.apply();
+        if (hasLoc) geocode(c, ch.lat, ch.lon);
         return any;
+    }
+
+    /**
+     * Car position -> short street address ("89 Station Rd") with Android's geocoder, like the
+     * Tesla app. Only looks it up again if the car moved more than 30 m. Needs internet; if it
+     * fails, the last address stays.
+     */
+    static void geocode(Context ctx, double lat, double lon) {
+        Context c = ctx.getApplicationContext();
+        SharedPreferences s = p(c);
+        if (s.contains("address")) {
+            float[] d = new float[1];
+            android.location.Location.distanceBetween(lat, lon, s.getFloat("addrLat", 0), s.getFloat("addrLon", 0), d);
+            if (d[0] < 30) return;
+        }
+        if (!android.location.Geocoder.isPresent()) return;
+        android.location.Geocoder g = new android.location.Geocoder(c, java.util.Locale.getDefault());
+        java.util.function.Consumer<java.util.List<android.location.Address>> use = list -> {
+            if (list == null || list.isEmpty()) return;
+            String a = shortAddress(list.get(0));
+            if (a == null || a.isEmpty()) return;
+            p(c).edit().putString("address", a).putFloat("addrLat", (float) lat).putFloat("addrLon", (float) lon).apply();
+            AppLog.add("widget", "car is at " + a);
+            CarWidget.updateAll(c);
+        };
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            g.getFromLocation(lat, lon, 1, new android.location.Geocoder.GeocodeListener() {
+                @Override
+                public void onGeocode(java.util.List<android.location.Address> list) {
+                    use.accept(list);
+                }
+
+                @Override
+                public void onError(String err) {
+                    AppLog.add("widget", "address lookup failed: " + err);
+                }
+            });
+        } else {
+            new Thread(() -> {
+                try {
+                    @SuppressWarnings("deprecation")
+                    java.util.List<android.location.Address> l = g.getFromLocation(lat, lon, 1);
+                    use.accept(l);
+                } catch (Exception ex) {
+                    AppLog.add("widget", "address lookup failed: " + ex.getMessage());
+                }
+            }).start();
+        }
+    }
+
+    /** "89 Station Road" -> "89 Station Rd"; falls back to the place name or suburb. */
+    static String shortAddress(android.location.Address a) {
+        String street = a.getThoroughfare();
+        if (street != null && !street.isEmpty()) {
+            String[][] abbr = {{"Road", "Rd"}, {"Street", "St"}, {"Avenue", "Ave"}, {"Drive", "Dr"},
+                    {"Court", "Ct"}, {"Place", "Pl"}, {"Crescent", "Cres"}, {"Parade", "Pde"}, {"Highway", "Hwy"},
+                    {"Lane", "Ln"}, {"Boulevard", "Blvd"}, {"Terrace", "Tce"}, {"Close", "Cl"}, {"Grove", "Gr"},
+                    {"Circuit", "Cct"}, {"Square", "Sq"}, {"Esplanade", "Esp"}};
+            for (String[] x : abbr) {
+                if (street.endsWith(" " + x[0])) {
+                    street = street.substring(0, street.length() - x[0].length()) + x[1];
+                    break;
+                }
+            }
+            String no = a.getSubThoroughfare();
+            return (no != null && !no.isEmpty() ? no + " " : "") + street;
+        }
+        if (a.getFeatureName() != null && !a.getFeatureName().matches("[0-9 ]+")) return a.getFeatureName();
+        return a.getLocality();
     }
 
     private static void finish(Context c, Client.Result done, boolean ok) {

@@ -66,11 +66,17 @@ public final class CarState {
         public boolean charging;
         public float rangeMiles = -1;
         public int sentry = -1; // -1 unknown, 0 off, 1 on
+        public double lat = Double.NaN, lon = Double.NaN; // car's GPS position
     }
 
-    /** CarServer.Action asking for charge state and closures state (for Sentry Mode). */
+    /** CarServer.Action asking for charge, location and closures state (Sentry Mode). */
     public static byte[] chargeRequest() {
-        return vehicleData(Pb.w().msg(2, Pb.w()).msg(8, Pb.w()));
+        return vehicleData(Pb.w().msg(2, Pb.w()).msg(7, Pb.w()).msg(8, Pb.w()));
+    }
+
+    /** Location state only (fallback). */
+    public static byte[] locationRequest() {
+        return vehicleData(Pb.w().msg(7, Pb.w()));
     }
 
     /** Charge state only (fallback if the car won't answer the combined request). */
@@ -95,6 +101,14 @@ public final class CarState {
             if (vd == null) return null;
             Pb.R cs = vd.msg(3);
             Charge c = new Charge();
+            Pb.R loc = vd.msg(8);
+            if (loc != null && loc.has(101) && loc.has(102)) {
+                float la = Float.intBitsToFloat((int) loc.u(101)), lo = Float.intBitsToFloat((int) loc.u(102));
+                if (la != 0f || lo != 0f) {
+                    c.lat = la;
+                    c.lon = lo;
+                }
+            }
             Pb.R closures = vd.msg(9);
             Pb.R sentry = closures == null ? null : closures.msg(19);
             if (sentry != null) c.sentry = sentry.has(1) ? 0 : 1; // Off, else Idle/Armed/Aware/Panic/Quiet

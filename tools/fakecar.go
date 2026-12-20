@@ -264,6 +264,12 @@ func (c *car) handle(buf []byte) {
 					OptionalBatteryRange: &carserver.ChargeState_BatteryRange{BatteryRange: 256.3},
 				}
 			}
+			if gvd.GetGetLocationState() != nil {
+				vd.LocationState = &carserver.LocationState{
+					OptionalLatitude:  &carserver.LocationState_Latitude{Latitude: -37.8136},
+					OptionalLongitude: &carserver.LocationState_Longitude{Longitude: 144.9631},
+				}
+			}
 			if gvd.GetGetClosuresState() != nil {
 				st := &carserver.ClosuresState_SentryModeState{Type: &carserver.ClosuresState_SentryModeState_Off{Off: &carserver.Void{}}}
 				if c.sentry {
