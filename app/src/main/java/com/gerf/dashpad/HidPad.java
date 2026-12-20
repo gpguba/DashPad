@@ -189,7 +189,7 @@ final class HidPad {
                     AppLog.add("hid", "unregistered; registering in the new mode");
                     register();
                 } else {
-                    changed("HID unregistered");
+                    changed("HID unregistered (Android does this when DashPad goes to the background)");
                 }
             }
         }

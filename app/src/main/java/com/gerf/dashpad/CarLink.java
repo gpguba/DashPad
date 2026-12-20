@@ -57,7 +57,7 @@ final class CarLink {
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic tx;
     private int blockLength = 20;
-    private boolean writing, ready;
+    private boolean writing, ready, discovering;
     private String wantName;
     private BluetoothDevice device;
     private int attempts;
@@ -163,8 +163,12 @@ final class CarLink {
             h.post(() -> {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     AppLog.add("ble", "connected, asking for a bigger MTU");
+                    discovering = false;
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
-                    if (!g.requestMtu(517)) g.discoverServices();
+                    if (!g.requestMtu(517)) {
+                        discovering = true;
+                        g.discoverServices();
+                    }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     AppLog.add("ble", "disconnected (status " + status + ")");
                     if (!ready && attempts < 2 && device != null && gatt != null) {
@@ -187,6 +191,8 @@ final class CarLink {
         public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
             h.post(() -> {
                 blockLength = Math.min(mtu, Framer.MAX_MESSAGE) - 3;
+                if (discovering) return; // some phones report the MTU twice
+                discovering = true;
                 AppLog.add("ble", "MTU " + mtu + " (status " + status + "), writing " + blockLength + "-byte blocks");
                 g.discoverServices();
             });
@@ -195,6 +201,7 @@ final class CarLink {
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
             h.post(() -> {
+                if (ready || tx != null) return;
                 BluetoothGattService s = g.getService(SERVICE);
                 if (s == null) {
                     state("This doesn't look like the car's command service", false);

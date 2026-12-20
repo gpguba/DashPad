@@ -276,11 +276,13 @@ final class RemotePage extends ScrollView implements Car.Listener {
             return;
         }
         new AlertDialog.Builder(a).setTitle("Add this phone as a key")
-                .setMessage("Sit in the car with your key card.\n\n"
+                .setMessage("DashPad needs its own key: the Tesla app's phone key belongs to the Tesla app, "
+                        + "and Android doesn't let other apps use it.\n\n"
+                        + "Sit in the car with your key card.\n\n"
                         + "1. Tap Send request.\n"
                         + "2. Tap the key card on the centre console card reader (behind the cup holders).\n"
                         + "3. Confirm on the car's screen.\n"
-                        + "4. Come back and tap Check key.\n\n"
+                        + "DashPad shows what the car says at each step and checks the key when it's added.\n\n"
                         + "The phone is added with the Driver role: it can't add or remove other keys. "
                         + "You can remove it any time in the car under Controls › Locks.")
                 .setPositiveButton("Send request", (d, w) -> {
@@ -289,6 +291,11 @@ final class RemotePage extends ScrollView implements Car.Listener {
                     car.addKey((ok, msg) -> show(ok, msg));
                 })
                 .setNegativeButton("Cancel", null).show();
+    }
+
+    @Override
+    public void onNotice(boolean ok, String message) {
+        show(ok, message);
     }
 
     @Override

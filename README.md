@@ -27,6 +27,8 @@ There are also Click / Hold / Right-click buttons, a speed slider, arrow and edi
 
 **Pairing:** tap *Make visible*, then in the car go to Controls › Bluetooth › Add New Device and pick the phone. If the phone is already paired with the car, use *Connect to paired*. The car remembers the descriptor from pairing, so after switching mode, forget the phone in the car and pair again. Everything the car does (connects, refuses, asks for reports) shows on the Log tab.
 
+**First test (Model 3, Dec 2026):** with the phone already paired as a phone, *Connect to paired* was refused by the car within half a second. That pairing was made before DashPad existed, so the car has no record of the phone as an input device. The next test is to forget the phone in the car's Bluetooth list (this doesn't remove the Tesla app phone key, which lives under Locks) and pair again with DashPad open, so the car sees the HID service while pairing.
+
 ### Remote (works for sure)
 
 Tesla's own vehicle command protocol over Bluetooth LE, the same one the phone key uses, so it doesn't need internet or the Tesla app:
@@ -36,7 +38,9 @@ Tesla's own vehicle command protocol over Bluetooth LE, the same one the phone k
 - Seat heaters: front and rear, off/1/2/3
 - Car: wake, lock, unlock, trunk, frunk, flash lights, honk
 
-**Setup:** enter the VIN (Tesla app, or Controls › Software in the car) and tap *Save*. Sitting in the car with your key card, tap *Add key* › *Send request*, tap the card on the console reader and confirm on the screen. Then tap *Check key*. The phone is added with the Driver role, so it can't add or remove other keys; remove it any time under Controls › Locks.
+**Setup:** enter the VIN (Tesla app, or Controls › Software in the car) and tap *Save*. Sitting in the car with your key card, tap *Add key* › *Send request*, tap the card on the console reader and tap Confirm on the screen. DashPad shows each step the car reports (waiting for the card, added, or why not) and checks the key once it's added. The key is added with the Driver role, so it can't add or remove other keys; remove it any time under Controls › Locks.
+
+DashPad needs its own key even if the phone is already a phone key: the Tesla app's key belongs to the Tesla app, and Android doesn't let other apps use it. The car lists DashPad's key separately.
 
 The phone's key is a P-256 key made on the phone, kept in Android's secure hardware (Keystore ECDH) when available, otherwise in app storage. It never leaves the phone.
 

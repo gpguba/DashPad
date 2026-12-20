@@ -76,6 +76,15 @@ public class MainActivity extends Activity {
         show(getPreferences(MODE_PRIVATE).getInt("tab", 0));
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Android drops the HID registration when the app goes to the background; take it back.
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+            HidPad.get(this).start();
+        }
+    }
+
     private List<String> missingPermissions() {
         List<String> m = new ArrayList<>();
         for (String s : PERMS) if (checkSelfPermission(s) != PackageManager.PERMISSION_GRANTED) m.add(s);

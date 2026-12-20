@@ -107,16 +107,33 @@ func (c *car) handle(buf []byte) {
 		}
 		fmt.Printf("RX ADD-KEY sigType=%v %s\n", tv.GetSignedMessage().GetSignatureType(), prototext.Format(&u))
 		pk := u.GetWhitelistOperation().GetAddKeyToWhitelistAndAddPermissions().GetKey().GetPublicKeyRaw()
-		if len(pk) == 65 {
+		info := vcsec.WhitelistOperationInformation_E_WHITELISTOPERATION_INFORMATION_NONE
+		if c.whitelist[string(pk)] {
+			info = vcsec.WhitelistOperationInformation_E_WHITELISTOPERATION_INFORMATION_ATTEMPTING_TO_ADD_KEY_THAT_IS_ALREADY_ON_THE_WHITELIST
+		} else if len(pk) == 65 {
 			c.whitelist[string(pk)] = true
-			fmt.Println("  (simulated card tap: key added)")
+			fmt.Println("  (simulated card tap + Confirm: key added)")
 		}
-		c.send(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_CommandStatus{CommandStatus: &vcsec.CommandStatus{
+		// Real cars answer with a RoutableMessage addressed to a domain, not to the client.
+		wrap := func(m *vcsec.FromVCSECMessage) *universal.RoutableMessage {
+			b, _ := proto.Marshal(m)
+			return &universal.RoutableMessage{
+				ToDestination:   &universal.Destination{SubDestination: &universal.Destination_Domain{Domain: universal.Domain_DOMAIN_BROADCAST}},
+				FromDestination: &universal.Destination{SubDestination: &universal.Destination_Domain{Domain: universal.Domain_DOMAIN_VEHICLE_SECURITY}},
+				Payload:         &universal.RoutableMessage_ProtobufMessageAsBytes{ProtobufMessageAsBytes: b},
+			}
+		}
+		c.send(wrap(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_CommandStatus{CommandStatus: &vcsec.CommandStatus{
+			OperationStatus: vcsec.OperationStatus_E_OPERATIONSTATUS_WAIT}}}))
+		c.send(wrap(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_CommandStatus{CommandStatus: &vcsec.CommandStatus{
 			OperationStatus: vcsec.OperationStatus_E_OPERATIONSTATUS_OK,
 			SubMessage: &vcsec.CommandStatus_WhitelistOperationStatus{WhitelistOperationStatus: &vcsec.WhitelistOperationStatus{
-				WhitelistOperationInformation: vcsec.WhitelistOperationInformation_E_WHITELISTOPERATION_INFORMATION_NONE,
+				WhitelistOperationInformation: info,
 			}},
-		}}})
+		}}}))
+		// And a bare vehicle status, as seen from a real car.
+		c.send(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_VehicleStatus{VehicleStatus: &vcsec.VehicleStatus{
+			VehicleLockState: vcsec.VehicleLockState_E_VEHICLELOCKSTATE_LOCKED}}})
 		return
 	}
 
@@ -130,10 +147,16 @@ func (c *car) handle(buf []byte) {
 	if req := m.GetSessionInfoRequest(); req != nil {
 		fmt.Printf("RX session info request for %v\n", domain)
 		if !c.whitelist[string(req.GetPublicKey())] {
-			fmt.Println("  key not on whitelist -> UNKNOWN_KEY_ID")
-			reply.SignedMessageStatus = &universal.MessageStatus{
-				OperationStatus:    universal.OperationStatus_E_OPERATIONSTATUS_ERROR,
-				SignedMessageFault: universal.MessageFault_E_MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID,
+			if domain == universal.Domain_DOMAIN_VEHICLE_SECURITY {
+				fmt.Println("  key not on whitelist -> untagged session info, KEY_NOT_ON_WHITELIST")
+				b, _ := proto.Marshal(&signatures.SessionInfo{Status: signatures.Session_Info_Status_SESSION_INFO_STATUS_KEY_NOT_ON_WHITELIST})
+				reply.Payload = &universal.RoutableMessage_SessionInfo{SessionInfo: b}
+			} else {
+				fmt.Println("  key not on whitelist -> UNKNOWN_KEY_ID")
+				reply.SignedMessageStatus = &universal.MessageStatus{
+					OperationStatus:    universal.OperationStatus_E_OPERATIONSTATUS_ERROR,
+					SignedMessageFault: universal.MessageFault_E_MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID,
+				}
 			}
 			c.send(reply)
 			return

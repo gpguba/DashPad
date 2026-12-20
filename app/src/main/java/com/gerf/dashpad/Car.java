@@ -17,6 +17,9 @@ import java.util.concurrent.ScheduledExecutorService;
 final class Car {
     interface Listener {
         void onCarState();
+
+        /** Something the car reported on its own (e.g. add-key progress). */
+        default void onNotice(boolean ok, String message) {}
     }
 
     private static Car instance;
@@ -65,6 +68,10 @@ final class Car {
 
     void unlisten(Listener l) {
         listeners.remove(l);
+    }
+
+    private void tellListeners(boolean ok, String message) {
+        for (Listener l : new ArrayList<>(listeners)) l.onNotice(ok, message);
     }
 
     private void changed() {
@@ -127,6 +134,17 @@ final class Car {
             @Override
             public void log(String line) {
                 AppLog.add("car", line);
+            }
+
+            @Override
+            public void notice(boolean ok, boolean done, String message) {
+                main.post(() -> {
+                    tellListeners(ok, message);
+                    if (ok && done) {
+                        // Key added: confirm it works.
+                        main.postDelayed(() -> checkKey((ok2, msg2) -> tellListeners(ok2, msg2)), 1500);
+                    }
+                });
             }
 
             @Override

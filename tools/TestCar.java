@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** End-to-end test of the Java client against fakecar (Tesla's own Verifier). */
 public class TestCar {
     static int passed = 0, failed = 0;
+    static final java.util.List<String> notices = new java.util.concurrent.CopyOnWriteArrayList<>();
     static Socket last;
 
     public static void main(String[] a) throws Exception {
@@ -20,9 +21,16 @@ public class TestCar {
         SoftKey key = SoftKey.generate();
         Client c = connect(key, vin);
 
-        expect(c, "VCSEC handshake before key added", false, r -> c.handshake(Client.VCSEC, r));
+        expect(c, "VCSEC handshake before key added", false, r -> c.handshake(Client.VCSEC, r), "KEY_NOT_ON_WHITELIST");
+        expect(c, "Infotainment handshake before key added", false, r -> c.handshake(Client.INFOTAINMENT, r), "UNKNOWN_KEY_ID");
         expect(c, "add key request", true, r -> c.sendAddKeyRequest(Cmd.ROLE_DRIVER, r));
-        Thread.sleep(300);
+        Thread.sleep(400);
+        check("car reported it was waiting for the card", notices.stream().anyMatch(n -> n.contains("waiting")));
+        check("car reported the key was added", notices.stream().anyMatch(n -> n.startsWith("ok-done") && n.contains("Key added")));
+        notices.clear();
+        expect(c, "add key again", true, r -> c.sendAddKeyRequest(Cmd.ROLE_DRIVER, r));
+        Thread.sleep(400);
+        check("car reported the key was already there", notices.stream().anyMatch(n -> n.contains("ALREADY_ON_THE_WHITELIST")));
         expect(c, "VCSEC handshake", true, r -> c.handshake(Client.VCSEC, r));
         expect(c, "Infotainment handshake", true, r -> c.handshake(Client.INFOTAINMENT, r));
         info(c, "ping", Cmd.ping(), true);
@@ -71,6 +79,19 @@ public class TestCar {
         expect(c, label, want, r -> c.send(Client.VCSEC, p, label, r));
     }
 
+    static void check(String label, boolean ok) {
+        if (ok) passed++;
+        else failed++;
+        System.out.println((ok ? "  PASS " : "  **FAIL** ") + label);
+    }
+
+    static void expect(Client c, String label, boolean want, Call call, String mustContain) throws Exception {
+        expect(c, label, want, call);
+        check(label + " says " + mustContain, lastMsg != null && lastMsg.contains(mustContain));
+    }
+
+    static String lastMsg;
+
     static void expect(Client c, String label, boolean want, Call call) throws Exception {
         CountDownLatch l = new CountDownLatch(1);
         AtomicReference<String> msg = new AtomicReference<>();
@@ -84,6 +105,7 @@ public class TestCar {
             msg.set("TIMEOUT");
             ok[0] = !want;
         }
+        lastMsg = msg.get();
         boolean pass = ok[0] == want;
         if (pass) passed++;
         else failed++;
@@ -109,6 +131,11 @@ public class TestCar {
         Client c = new Client(key, vin, link, new Client.Events() {
             public void log(String line) {
                 System.out.println("      [client] " + line);
+            }
+
+            public void notice(boolean ok, boolean done, String message) {
+                System.out.println("      [notice] " + message);
+                notices.add((ok ? "ok" : "bad") + (done ? "-done " : " ") + message);
             }
 
             public void session(int domain, boolean ready) {

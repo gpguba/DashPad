@@ -105,15 +105,16 @@ public final class Cmd {
     }
 
     public static final int ROLE_OWNER = 2, ROLE_DRIVER = 3;
-    public static final int FORM_ANDROID = 7;
+    public static final int FORM_ANDROID = 7, FORM_CLOUD_KEY = 9;
 
     /**
      * Add-key request, sent bare over BLE (a VCSEC.ToVCSECMessage, not a RoutableMessage), as
-     * tesla-control's add-key-request does. The car then asks for a key card tap.
+     * tesla-control's add-key-request does. The car then asks for a key card tap. Form factor
+     * cloud_key, as in Tesla's own add-key-request example.
      */
     public static byte[] addKeyRequest(byte[] publicKey, int role) {
         Pb.W perm = Pb.w().msg(1, Pb.w().bytes(1, publicKey)).u(4, role);
-        Pb.W wl = Pb.w().msg(5, perm).msg(6, Pb.w().u(1, FORM_ANDROID));
+        Pb.W wl = Pb.w().msg(5, perm).msg(6, Pb.w().u(1, FORM_CLOUD_KEY));
         byte[] unsigned = Pb.w().msg(16, wl).toBytes();
         Pb.W signed = Pb.w().bytes(2, unsigned).u(3, 2); // SIGNATURE_TYPE_PRESENT_KEY
         return Pb.w().msg(1, signed).toBytes();

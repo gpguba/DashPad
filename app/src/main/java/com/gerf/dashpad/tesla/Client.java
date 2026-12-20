@@ -3,7 +3,6 @@ package com.gerf.dashpad.tesla;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -32,6 +31,9 @@ public final class Client {
 
         /** A domain's session came up or went away. */
         void session(int domain, boolean ready);
+
+        /** Progress the car reports outside a request, e.g. while adding a key. */
+        void notice(boolean ok, boolean done, String message);
     }
 
     public interface Result {
@@ -109,7 +111,7 @@ public final class Client {
             byte[] msg = Cmd.addKeyRequest(key.publicBytes(), role);
             log("TX add-key request (" + msg.length + " bytes)");
             link.write(msg);
-            finish(r, true, "Request sent. Tap your key card on the console, then confirm on the screen.");
+            finish(r, true, "Request sent. Tap your key card on the console reader, then tap Confirm on the car's screen.");
         });
     }
 
@@ -213,17 +215,40 @@ public final class Client {
             return;
         }
         Pb.R from = m.msg(7), to = m.msg(6);
-        if (from == null || to == null || to.bytes(2) == null) {
-            // Not a RoutableMessage: the car answers an add-key request with a bare FromVCSECMessage.
-            log("RX bare VCSEC message: " + describeVcsec(m));
+        if (from == null && to == null) {
+            // A bare FromVCSECMessage (the car sends status updates this way).
+            unaddressed(m);
             return;
         }
-        int domain = (int) from.u(1);
+        if (to == null || to.bytes(2) == null) {
+            // Routed to a domain, not to us: the car's answers to the add-key request look like this.
+            byte[] inner = m.bytes(10);
+            if (inner == null) {
+                log("RX message without an address or payload (fields " + m.fields() + ")");
+                return;
+            }
+            try {
+                unaddressed(Pb.parse(inner));
+            } catch (Exception e) {
+                log("RX unreadable VCSEC payload (" + inner.length + " bytes)");
+            }
+            return;
+        }
+        int domain = from == null ? 0 : (int) from.u(1);
         byte[] addr = to.bytes(2);
         byte[] reqUuid = m.bytes(50);
         Pending p = match(domain, addr, reqUuid);
         if (p == null) {
-            log("RX " + domainName(domain) + " message for no waiting request, dropped");
+            byte[] inner = m.bytes(10);
+            Pb.R sd = m.msg(13);
+            if (domain == VCSEC && inner != null && (sd == null || !sd.has(9))) {
+                try {
+                    unaddressed(Pb.parse(inner)); // late or unsolicited, but readable: show it
+                    return;
+                } catch (Exception ignored) {
+                }
+            }
+            log("RX " + domainName(domain) + " message for no waiting request, dropped (fields " + m.fields() + ")");
             return;
         }
 
@@ -233,7 +258,21 @@ public final class Client {
         if (info != null) {
             byte[] tag = sig == null || sig.msg(6) == null ? null : sig.msg(6).bytes(1);
             if (tag == null) {
-                log("RX session info without a tag, ignored");
+                // The car doesn't tag session info for a key it doesn't know; the status says why.
+                int st = -1;
+                try {
+                    st = Session.Info.parse(info).status;
+                } catch (Exception ignored) {
+                }
+                log("RX untagged session info, status " + st);
+                if (st == 1) {
+                    fail(p, "The car doesn't know DashPad's key yet (KEY_NOT_ON_WHITELIST). Use Add key.");
+                    return;
+                }
+                if (p.handshake && sessions[domain] == null) {
+                    fail(p, "The car sent session info it didn't sign (status " + st + ")");
+                    return;
+                }
             } else {
                 try {
                     if (sessions[domain] == null) {
@@ -408,26 +447,69 @@ public final class Client {
         return d == VCSEC ? "VCSEC" : d == INFOTAINMENT ? "Infotainment" : "domain " + d;
     }
 
-    private static String describeVcsec(Pb.R v) {
-        StringBuilder s = new StringBuilder();
-        Iterator<Integer> it = v.fields().iterator();
-        while (it.hasNext()) {
-            int f = it.next();
-            if (f == 4) {
-                Pb.R cs = v.msg(4);
-                s.append("commandStatus op=").append(cs == null ? "?" : cs.u(1));
-                Pb.R wl = cs == null ? null : cs.msg(3);
-                if (wl != null) s.append(" whitelist=").append(wl.u(1));
-            } else if (f == 1) {
-                s.append("vehicleStatus");
-            } else if (f == 46) {
-                s.append("nominalError");
-            } else {
-                s.append("field ").append(f);
+    /** A FromVCSECMessage that isn't the answer to a waiting request: add-key progress or status. */
+    private void unaddressed(Pb.R v) {
+        Pb.R cs = v.msg(4);
+        if (cs != null) {
+            long op = cs.u(1);
+            if (cs.has(3)) {
+                Pb.R wl = cs.msg(3);
+                int info = wl == null ? 0 : (int) wl.u(1);
+                log("RX add-key result: " + whitelistName(info));
+                if (info == 0) ev.notice(true, true, "Key added. Checking it now…");
+                else ev.notice(false, true, "Car didn't add the key: " + whitelistName(info));
+                return;
             }
-            if (it.hasNext()) s.append(", ");
+            if (cs.has(2)) {
+                Pb.R sm = cs.msg(2);
+                log("RX VCSEC signed-message status " + (sm == null ? "?" : sm.u(2)));
+                return;
+            }
+            log("RX VCSEC command status " + opName(op));
+            if (op == 1) ev.notice(true, false, "The car is waiting: tap your key card on the console reader now.");
+            return;
         }
-        return s.length() == 0 ? "empty" : s.toString();
+        if (v.has(46)) {
+            Pb.R ne = v.msg(46);
+            int g = ne == null ? 0 : (int) ne.u(1);
+            log("RX VCSEC error " + genericName(g));
+            ev.notice(false, true, "Car refused: " + genericName(g));
+            return;
+        }
+        if (v.has(1)) {
+            Pb.R vs = v.msg(1);
+            log("RX vehicle status: " + (vs == null ? "?" : "locked=" + vs.u(2) + " sleep=" + vs.u(3) + " user=" + vs.u(4)));
+            return;
+        }
+        log("RX VCSEC message (fields " + v.fields() + ")");
+    }
+
+    static String opName(long op) {
+        return op == 0 ? "OK" : op == 1 ? "WAIT" : op == 2 ? "ERROR" : "op " + op;
+    }
+
+    static final String[] WHITELIST = {"OK", "UNDOCUMENTED_ERROR", "NO_PERMISSION_TO_REMOVE_ONESELF",
+            "KEYFOB_SLOTS_FULL", "WHITELIST_FULL (too many keys: remove one in Controls › Locks)",
+            "NO_PERMISSION_TO_ADD", "INVALID_PUBLIC_KEY", "NO_PERMISSION_TO_REMOVE",
+            "NO_PERMISSION_TO_CHANGE_PERMISSIONS", "ATTEMPTING_TO_ELEVATE_OTHER_ABOVE_ONESELF",
+            "ATTEMPTING_TO_DEMOTE_SUPERIOR_TO_ONESELF", "ATTEMPTING_TO_REMOVE_OWN_PERMISSIONS",
+            "PUBLIC_KEY_NOT_ON_WHITELIST", "ALREADY_ON_THE_WHITELIST (key already added: tap Check key)",
+            "NOT_ALLOWED_TO_ADD_UNLESS_ON_READER (hold the card on the reader)", "FM_MODIFYING_OUTSIDE_OF_F_MODE",
+            "FM_ATTEMPTING_TO_ADD_PERMANENT_KEY", "FM_ATTEMPTING_TO_REMOVE_PERMANENT_KEY", "KEYCHAIN_WHILE_FS_FULL",
+            "ATTEMPTING_TO_ADD_KEY_WITHOUT_ROLE", "ATTEMPTING_TO_ADD_KEY_WITH_SERVICE_ROLE",
+            "NON_SERVICE_KEY_ATTEMPTING_TO_ADD_SERVICE_TECH", "SERVICE_KEY_ATTEMPTING_TO_ADD_SERVICE_TECH_OUTSIDE_SERVICE_MODE",
+            "COULD_NOT_START_LOCAL_ENTITY_AUTH", "DENIED on the car's screen",
+            "TIMED OUT waiting for the key card tap", "TIMED OUT waiting for Confirm on the car's screen",
+            "VALET_MODE is on", "CANCELLED"};
+
+    public static String whitelistName(int i) {
+        return i >= 0 && i < WHITELIST.length ? WHITELIST[i] : "code " + i;
+    }
+
+    static String genericName(int g) {
+        String[] n = {"NONE", "UNKNOWN", "CLOSURES_OPEN", "ALREADY_ON", "DISABLED_FOR_USER_COMMAND",
+                "VEHICLE_NOT_IN_PARK", "UNAUTHORIZED", "NOT_ALLOWED_OVER_TRANSPORT"};
+        return g >= 0 && g < n.length ? n[g] : "error " + g;
     }
 
     private static byte[] random(int n) {
