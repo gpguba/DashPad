@@ -1,0 +1,92 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk DashPad.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DashPad-apk
+          path: DashPad.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: DashPad 1.0.${{ github.run_number }}
+          body: "Phone touchpad and Bluetooth remote for the Tesla Model 3. Install DashPad.apk on the phone, allowing installs from your browser or Files app when asked."
+          files: DashPad.apk
+          make_latest: true
+
+      # If the build breaks, keep the log on a ci-log branch so it can be read without the Actions UI.
+      - name: Save build log
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p /tmp/ci && (tail -c 300000 build.log > /tmp/ci/log.txt 2>/dev/null || echo "no build log" > /tmp/ci/log.txt)
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout --orphan ci-log
+          git rm -rf --cached . > /dev/null 2>&1 || true
+          cp /tmp/ci/log.txt log.txt
+          git add -f log.txt
+          git commit -m "Build log for run ${{ github.run_number }}"
+          git push -f origin ci-log
+
+  # Runs the Remote tab's protocol code against Tesla's own vehicle-side verifier
+  # (teslamotors/vehicle-command) acting as a fake car. Doesn't block the APK.
+  protocol-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Fake car vs DashPad client
+        shell: bash
+        run: |
+          set -e
+          git clone https://github.com/teslamotors/vehicle-command /tmp/vc
+          git -C /tmp/vc checkout c5bdbc35ed54bd62d68b0db997c189b6fdffbf2f
+          mkdir -p /tmp/vc/cmd/fakecar && cp tools/fakecar.go /tmp/vc/cmd/fakecar/main.go
+          (cd /tmp/vc && go build -o /tmp/fakecar ./cmd/fakecar)
+          mkdir -p /tmp/j && javac -d /tmp/j app/src/main/java/com/gerf/dashpad/tesla/*.java tools/TestCar.java
+          /tmp/fakecar > /tmp/fakecar.log 2>&1 &
+          sleep 1
+          java -cp /tmp/j TestCar | tee /tmp/test.log
+          grep -q "FAILED 0" /tmp/test.log

@@ -1,0 +1,318 @@
+package com.gerf.dashpad;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import com.gerf.dashpad.tesla.Client;
+import com.gerf.dashpad.tesla.Cmd;
+import com.gerf.dashpad.tesla.EcdhKey;
+
+import java.util.Locale;
+
+/** Remote tab: Tesla's own BLE command protocol (needs this phone added as a key once). */
+@SuppressLint("ViewConstructor")
+final class RemotePage extends ScrollView implements Car.Listener {
+    private final Activity a;
+    private final Car car;
+    private final SharedPreferences prefs;
+    private final TextView linkStatus, result, keyInfo;
+    private final EditText vinField;
+    private final Button connectBtn;
+    private float driverT, passT;
+    private TextView driverLabel, passLabel;
+
+    RemotePage(Activity a) {
+        super(a);
+        this.a = a;
+        car = Car.get(a);
+        prefs = a.getSharedPreferences("remote", Activity.MODE_PRIVATE);
+        driverT = prefs.getFloat("driverT", 21f);
+        passT = prefs.getFloat("passT", 21f);
+        LinearLayout c = Ui.col(a);
+        int p = Ui.dp(a, 12);
+        c.setPadding(p, 0, p, p);
+        addView(c);
+
+        // ---- setup
+        LinearLayout setup = Ui.card(a, "CAR");
+        linkStatus = Ui.text(a, "", 15, Ui.TEXT, true);
+        setup.addView(linkStatus);
+        result = Ui.text(a, "", 13, Ui.DIM, false);
+        result.setPadding(0, Ui.dp(a, 4), 0, 0);
+        setup.addView(result);
+
+        LinearLayout vinRow = Ui.row(a);
+        vinField = new EditText(a);
+        vinField.setHint("VIN (17 characters)");
+        vinField.setHintTextColor(Ui.DIM);
+        vinField.setTextColor(Ui.TEXT);
+        vinField.setSingleLine(true);
+        vinField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        vinField.setFilters(new InputFilter[] {new InputFilter.AllCaps(), new InputFilter.LengthFilter(17)});
+        vinField.setText(car.vin());
+        vinField.setBackground(Ui.round(Ui.CARD2, Ui.dp(a, 10)));
+        int vp = Ui.dp(a, 10);
+        vinField.setPadding(vp, vp, vp, vp);
+        vinRow.addView(vinField, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button save = Ui.button(a, "Save", Ui.CARD2, v -> saveVin());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(a, 44));
+        slp.leftMargin = Ui.dp(a, 8);
+        vinRow.addView(save, slp);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = Ui.dp(a, 10);
+        setup.addView(vinRow, vlp);
+
+        connectBtn = Ui.button(a, "Connect", Ui.ACCENT_BG, v -> {
+            if (car.connected()) car.disconnect();
+            else car.checkKey(this::show);
+        });
+        Button addKey = Ui.button(a, "Add key", Ui.CARD2, v -> addKey());
+        Button check = Ui.button(a, "Check key", Ui.CARD2, v -> car.checkKey(this::show));
+        setup.addView(Ui.buttonRow(a, connectBtn, addKey, check));
+        keyInfo = Ui.text(a, "", 12, Ui.DIM, false);
+        keyInfo.setPadding(0, Ui.dp(a, 8), 0, 0);
+        setup.addView(keyInfo);
+        c.addView(setup);
+
+        // ---- media
+        LinearLayout media = Ui.card(a, "MEDIA");
+        media.addView(Ui.buttonRow(a,
+                info("⏮", Cmd.mediaPreviousTrack(), "previous track"),
+                info("⏯", Cmd.mediaTogglePlayback(), "play/pause"),
+                info("⏭", Cmd.mediaNextTrack(), "next track")));
+        media.addView(Ui.buttonRow(a,
+                info("Vol −", Cmd.volumeStep(-1), "volume down"),
+                info("Vol +", Cmd.volumeStep(1), "volume up"),
+                info("★ ‹", Cmd.mediaPreviousFavorite(), "previous favourite"),
+                info("★ ›", Cmd.mediaNextFavorite(), "next favourite")));
+        LinearLayout volRow = Ui.row(a);
+        TextView volLabel = Ui.text(a, "Volume", 13, Ui.DIM, false);
+        volLabel.setMinWidth(Ui.dp(a, 92));
+        volRow.addView(volLabel);
+        SeekBar vol = new SeekBar(a);
+        vol.setMax(20);
+        vol.setProgress(prefs.getInt("vol", 10));
+        vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                volLabel.setText(String.format(Locale.US, "Volume %.1f", v / 2f));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                prefs.edit().putInt("vol", s.getProgress()).apply();
+                send(Client.INFOTAINMENT, Cmd.volumeSet(s.getProgress() / 2f), "volume " + s.getProgress() / 2f);
+            }
+        });
+        volLabel.setText(String.format(Locale.US, "Volume %.1f", vol.getProgress() / 2f));
+        volRow.addView(vol, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams vrl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        vrl.topMargin = Ui.dp(a, 10);
+        media.addView(volRow, vrl);
+        c.addView(media);
+
+        // ---- climate
+        LinearLayout climate = Ui.card(a, "CLIMATE");
+        climate.addView(Ui.buttonRow(a,
+                info("Climate on", Cmd.climate(true), "climate on"),
+                info("Climate off", Cmd.climate(false), "climate off")));
+        driverLabel = Ui.text(a, "", 15, Ui.TEXT, true);
+        passLabel = Ui.text(a, "", 15, Ui.TEXT, true);
+        climate.addView(tempRow("Driver", driverLabel, true));
+        climate.addView(tempRow("Passenger", passLabel, false));
+        climate.addView(Ui.buttonRow(a,
+                info("Defrost on", Cmd.defrost(true), "defrost on"),
+                info("Defrost off", Cmd.defrost(false), "defrost off")));
+        climate.addView(Ui.buttonRow(a,
+                info("Wheel heat on", Cmd.steeringHeater(true), "steering wheel heat on"),
+                info("Wheel heat off", Cmd.steeringHeater(false), "steering wheel heat off")));
+        refreshTemps();
+        c.addView(climate);
+
+        // ---- seats
+        LinearLayout seats = Ui.card(a, "SEAT HEATERS");
+        seats.addView(seatRow("Driver", Cmd.SEAT_FRONT_LEFT));
+        seats.addView(seatRow("Passenger", Cmd.SEAT_FRONT_RIGHT));
+        seats.addView(seatRow("Rear left", Cmd.SEAT_REAR_LEFT));
+        seats.addView(seatRow("Rear centre", Cmd.SEAT_REAR_CENTER));
+        seats.addView(seatRow("Rear right", Cmd.SEAT_REAR_RIGHT));
+        c.addView(seats);
+
+        // ---- car
+        LinearLayout carCard = Ui.card(a, "CAR");
+        carCard.addView(Ui.buttonRow(a,
+                vcsec("Wake", Cmd.rke(Cmd.RKE_WAKE), "wake"),
+                vcsec("Lock", Cmd.rke(Cmd.RKE_LOCK), "lock"),
+                vcsec("Unlock", Cmd.rke(Cmd.RKE_UNLOCK), "unlock")));
+        carCard.addView(Ui.buttonRow(a,
+                confirm("Trunk", "Open or close the boot?", Client.VCSEC, Cmd.closure(false), "trunk"),
+                confirm("Frunk", "Open the front boot?", Client.VCSEC, Cmd.closure(true), "frunk"),
+                info("Flash", Cmd.flashLights(), "flash lights"),
+                info("Honk", Cmd.honk(), "honk")));
+        c.addView(carCard);
+
+        TextView foot = Ui.text(a,
+                "The Remote tab uses Tesla's own Bluetooth key protocol, the same one as the Tesla app's phone key, "
+                        + "so it works without internet. If the car answers REMOTE_ACCESS_DISABLED, turn on "
+                        + "Controls › Safety › Allow Mobile Access.",
+                12, Ui.DIM, false);
+        foot.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), Ui.dp(a, 8));
+        c.addView(foot);
+    }
+
+    private LinearLayout tempRow(String name, TextView value, boolean driver) {
+        LinearLayout r = Ui.row(a);
+        TextView n = Ui.text(a, name, 14, Ui.DIM, false);
+        r.addView(n, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button minus = Ui.button(a, "−", Ui.CARD2, v -> stepTemp(driver, -0.5f));
+        Button plus = Ui.button(a, "+", Ui.CARD2, v -> stepTemp(driver, 0.5f));
+        r.addView(minus, new LinearLayout.LayoutParams(Ui.dp(a, 56), Ui.dp(a, 44)));
+        value.setGravity(Gravity.CENTER);
+        r.addView(value, new LinearLayout.LayoutParams(Ui.dp(a, 76), ViewGroup.LayoutParams.WRAP_CONTENT));
+        r.addView(plus, new LinearLayout.LayoutParams(Ui.dp(a, 56), Ui.dp(a, 44)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(a, 8);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private void stepTemp(boolean driver, float d) {
+        if (driver) driverT = Ui.clamp(driverT + d, 15f, 28f);
+        else passT = Ui.clamp(passT + d, 15f, 28f);
+        prefs.edit().putFloat("driverT", driverT).putFloat("passT", passT).apply();
+        refreshTemps();
+        send(Client.INFOTAINMENT, Cmd.temps(driverT, passT),
+                String.format(Locale.US, "temperature %.1f / %.1f °C", driverT, passT));
+    }
+
+    private void refreshTemps() {
+        driverLabel.setText(String.format(Locale.US, "%.1f°", driverT));
+        passLabel.setText(String.format(Locale.US, "%.1f°", passT));
+    }
+
+    private LinearLayout seatRow(String name, int seat) {
+        LinearLayout r = Ui.row(a);
+        TextView n = Ui.text(a, name, 14, Ui.DIM, false);
+        n.setMinWidth(Ui.dp(a, 96));
+        r.addView(n);
+        String[] levels = {"Off", "1", "2", "3"};
+        for (int i = 0; i < 4; i++) {
+            final int lvl = i;
+            Button b = Ui.button(a, levels[i], Ui.CARD2,
+                    v -> send(Client.INFOTAINMENT, Cmd.seatHeater(seat, lvl), name + " seat heat " + levels[lvl]));
+            LinearLayout.LayoutParams lp = Ui.lp(0, Ui.dp(a, 44), 1);
+            lp.leftMargin = Ui.dp(a, 6);
+            r.addView(b, lp);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(a, 8);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    private Button info(String label, byte[] payload, String what) {
+        return Ui.button(a, label, Ui.CARD2, v -> send(Client.INFOTAINMENT, payload, what));
+    }
+
+    private Button vcsec(String label, byte[] payload, String what) {
+        return Ui.button(a, label, Ui.CARD2, v -> send(Client.VCSEC, payload, what));
+    }
+
+    private Button confirm(String label, String question, int domain, byte[] payload, String what) {
+        return Ui.button(a, label, Ui.CARD2, v -> new AlertDialog.Builder(a).setTitle(question)
+                .setPositiveButton(label, (d, w) -> send(domain, payload, what))
+                .setNegativeButton("Cancel", null).show());
+    }
+
+    private void send(int domain, byte[] payload, String what) {
+        if (!Car.validVin(car.vin())) {
+            show(false, "Enter and save the car's VIN first.");
+            return;
+        }
+        result.setTextColor(Ui.DIM);
+        result.setText("Sending " + what + "…");
+        car.send(domain, payload, what, (ok, msg) -> show(ok, ok ? "✓ " + what : what + ": " + msg));
+    }
+
+    private void show(boolean ok, String msg) {
+        result.setTextColor(ok ? Ui.GOOD : Ui.BAD);
+        result.setText(msg);
+    }
+
+    private void saveVin() {
+        String v = vinField.getText().toString().trim().toUpperCase(Locale.US);
+        if (!Car.validVin(v)) {
+            show(false, "A VIN is 17 letters and digits (no I, O or Q). It's in the Tesla app and on the "
+                    + "car's screen under Controls › Software.");
+            return;
+        }
+        car.setVin(v);
+        show(true, "VIN saved");
+    }
+
+    private void addKey() {
+        if (!Car.validVin(car.vin())) {
+            show(false, "Enter and save the car's VIN first.");
+            return;
+        }
+        new AlertDialog.Builder(a).setTitle("Add this phone as a key")
+                .setMessage("Sit in the car with your key card.\n\n"
+                        + "1. Tap Send request.\n"
+                        + "2. Tap the key card on the centre console card reader (behind the cup holders).\n"
+                        + "3. Confirm on the car's screen.\n"
+                        + "4. Come back and tap Check key.\n\n"
+                        + "The phone is added with the Driver role: it can't add or remove other keys. "
+                        + "You can remove it any time in the car under Controls › Locks.")
+                .setPositiveButton("Send request", (d, w) -> {
+                    result.setTextColor(Ui.DIM);
+                    result.setText("Connecting…");
+                    car.addKey((ok, msg) -> show(ok, msg));
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    @Override
+    public void onCarState() {
+        linkStatus.setText(car.linkState);
+        linkStatus.setTextColor(car.connected() ? Ui.GOOD : Ui.TEXT);
+        connectBtn.setText(car.connected() ? "Disconnect" : "Connect");
+        EcdhKey k = car.key();
+        String sessions = car.connected()
+                ? " · security " + (car.vcsecReady ? "✓" : "–") + " · infotainment " + (car.infoReady ? "✓" : "–")
+                : "";
+        keyInfo.setText("Phone key " + KeyHolder.fingerprint(k) + " in " + k.where() + sessions);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        car.listen(this);
+        onCarState();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        car.unlisten(this);
+        super.onDetachedFromWindow();
+    }
+}
