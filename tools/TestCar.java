@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class TestCar {
     static int passed = 0, failed = 0;
     static final java.util.List<String> notices = new java.util.concurrent.CopyOnWriteArrayList<>();
+    static final java.util.List<String> lates = new java.util.concurrent.CopyOnWriteArrayList<>();
     static Socket last;
 
     public static void main(String[] a) throws Exception {
@@ -100,6 +101,13 @@ public class TestCar {
         check("charge port now open", portState(c) == Cmd.CLOSURE_OPEN);
         info(c, "close charge port", Cmd.chargePortClose(), true);
         check("charge port closed again", portState(c) == Cmd.CLOSURE_CLOSED);
+        // Slow car: accepted now, result 9 s later -> success (not "No reply").
+        vcsec(c, "slow closure (accepted, result in 9 s)", Pb.w().msg(4, Pb.w().u(8, 1)).toBytes(), true);
+        // Late car: no answer within 10 s -> fails, then the real result arrives and is reported.
+        info(c, "flash lights (car answers in 12 s)", Cmd.flashLights(), false);
+        Thread.sleep(3500);
+        check("late reply reported as success", lates.stream().anyMatch(x -> x.startsWith("flash lights") && x.endsWith("true")));
+
         c.close();
         Thread.sleep(200);
 
@@ -239,6 +247,11 @@ public class TestCar {
             public void notice(boolean ok, boolean done, String message) {
                 System.out.println("      [notice] " + message);
                 notices.add((ok ? "ok" : "bad") + (done ? "-done " : " ") + message);
+            }
+
+            public void late(boolean ok, String label, String detail) {
+                System.out.println("      [late] " + label + " ok=" + ok + " " + detail);
+                lates.add(label + " " + ok);
             }
 
             public void session(int domain, boolean ready) {

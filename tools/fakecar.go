@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/prototext"
@@ -40,8 +41,10 @@ type car struct {
 	trunkOpen bool
 	frunkOpen bool
 	sentry    bool
+	slowFlash bool
 	songStart time.Time
 	w         io.Writer
+	wmu       sync.Mutex
 }
 
 func main() {
@@ -95,7 +98,9 @@ func (c *car) send(m proto.Message) {
 	out := make([]byte, 2+len(b))
 	binary.BigEndian.PutUint16(out, uint16(len(b)))
 	copy(out[2:], b)
+	c.wmu.Lock()
 	c.w.Write(out)
+	c.wmu.Unlock()
 }
 
 func (c *car) handle(buf []byte) {
@@ -314,6 +319,14 @@ func (c *car) handle(buf []byte) {
 				ResultReason: &carserver.ResultReason{Reason: &carserver.ResultReason_PlainText{PlainText: "car is driving"}}}
 		}
 		respPayload, _ = proto.Marshal(resp)
+		if a.GetVehicleAction().GetVehicleControlFlashLightsAction() != nil && !c.slowFlash {
+			c.slowFlash = true // next flash will be late
+		} else if a.GetVehicleAction().GetVehicleControlFlashLightsAction() != nil && c.slowFlash {
+			fmt.Println("  (late: answering in 12 s)")
+			rp, fl := respPayload, m.GetFlags()
+			time.AfterFunc(12*time.Second, func() { c.sendEncrypted(v, reply, rp, reqID, fl) })
+			return
+		}
 	case universal.Domain_DOMAIN_VEHICLE_SECURITY:
 		var u vcsec.UnsignedMessage
 		if err := proto.Unmarshal(plaintext, &u); err != nil {
@@ -346,6 +359,12 @@ func (c *car) handle(buf []byte) {
 		st, _ := proto.Marshal(&vcsec.FromVCSECMessage{SubMessage: &vcsec.FromVCSECMessage_CommandStatus{CommandStatus: &vcsec.CommandStatus{OperationStatus: vcsec.OperationStatus_E_OPERATIONSTATUS_OK}}})
 		c.sendEncrypted(v, reply, st, reqID, m.GetFlags())
 		respPayload, _ = proto.Marshal(&vcsec.FromVCSECMessage{})
+		if cm := u.GetClosureMoveRequest(); cm != nil && cm.GetTonneau() == vcsec.ClosureMoveType_E_CLOSURE_MOVE_TYPE_MOVE {
+			fmt.Println("  (slow: final result in 9 s)")
+			rp, fl := respPayload, m.GetFlags()
+			time.AfterFunc(9*time.Second, func() { c.sendEncrypted(v, reply, rp, reqID, fl) })
+			return
+		}
 	}
 	c.sendEncrypted(v, reply, respPayload, reqID, m.GetFlags())
 }

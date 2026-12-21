@@ -331,6 +331,7 @@ final class TouchpadPage extends LinearLayout implements HidPad.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
+        hid.stop();
         hid.unlisten(this);
         super.onDetachedFromWindow();
     }

@@ -282,6 +282,7 @@ public class CarWidget extends AppWidgetProvider {
         if (l.contains("no reply")) return "No reply";
         if (l.contains("vin")) return "Set VIN in app";
         if (l.contains("allow nearby")) return "Open DashPad";
+        if (l.startsWith("car won't open the port")) return "Car must be in Park, not on";
         if (m.startsWith("Car said no: ")) return m.substring(13);
         if (m.startsWith("Car refused: ")) return m.substring(13);
         return m;

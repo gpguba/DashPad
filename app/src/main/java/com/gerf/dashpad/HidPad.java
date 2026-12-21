@@ -41,7 +41,7 @@ final class HidPad {
     private final Executor onMain = main::post;
     private final List<Listener> listeners = new ArrayList<>();
     private BluetoothHidDevice hid;
-    private boolean registered, registering;
+    private boolean registered, registering, proxyRequested;
     private int registeredMode = -1;
     private BluetoothDevice host; // connected host (the car)
     private BluetoothDevice connecting;
@@ -109,6 +109,8 @@ final class HidPad {
             if (!registered && !registering) register();
             return;
         }
+        if (proxyRequested) return; // already asked; the listener will register
+        proxyRequested = true;
         boolean ok = a.getProfileProxy(ctx, new BluetoothProfile.ServiceListener() {
             @Override
             public void onServiceConnected(int profile, BluetoothProfile proxy) {
@@ -123,13 +125,31 @@ final class HidPad {
             public void onServiceDisconnected(int profile) {
                 main.post(() -> {
                     hid = null;
+                    proxyRequested = false;
                     registered = false;
                     host = null;
                     changed("HID profile went away");
                 });
             }
         }, BluetoothProfile.HID_DEVICE);
-        if (!ok) changed("This phone doesn't offer the Bluetooth HID device profile");
+        if (!ok) {
+            proxyRequested = false;
+            changed("This phone doesn't offer the Bluetooth HID device profile");
+        }
+    }
+
+    /** Leave the HID profile alone when the Touchpad tab isn't in use. */
+    void stop() {
+        if (hid != null && registered) {
+            try {
+                if (host != null) hid.disconnect(host);
+                hid.unregisterApp();
+            } catch (SecurityException ignored) {
+            }
+            registered = false;
+            host = null;
+            AppLog.add("hid", "touchpad off (tab closed)");
+        }
     }
 
     void setMode(int mode) {

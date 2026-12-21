@@ -172,6 +172,19 @@ final class Car {
             }
 
             @Override
+            public void late(boolean ok, String label, String detail) {
+                main.post(() -> {
+                    String m = ok ? label + " went through ✓" : label + ": " + detail;
+                    tellListeners(ok, m);
+                    if (CarWidget.hasWidgets(ctx)) {
+                        CarStatus.setMessage(ctx, ok, ok ? "Done ✓ (late reply)" : detail);
+                        CarWidget.updateAll(ctx);
+                        if (ok) commandDone(true);
+                    }
+                });
+            }
+
+            @Override
             public void session(int domain, boolean ready) {
                 main.post(() -> {
                     if (domain == Client.VCSEC) vcsecReady = ready;
@@ -347,8 +360,10 @@ final class Car {
     void chargePort(int what, Progress pr, Client.Result r) {
         if (what == CP_OPEN) {
             step(pr, "Connecting…");
-            send(Client.INFOTAINMENT, Cmd.chargePortOpen(), "open charge port", pr,
-                    (ok, msg) -> post(r, ok, ok ? "Charge port opened" : msg));
+            send(Client.INFOTAINMENT, Cmd.chargePortOpen(), "open charge port", pr, (ok, msg) -> {
+                if (ok || !notAllowed(msg)) post(r, ok, ok ? "Charge port opened" : msg);
+                else main.post(() -> openRefused(pr, r));
+            });
             return;
         }
         if (what == CP_CLOSE) {
@@ -370,11 +385,47 @@ final class Car {
                     sendInfo(Cmd.chargePortClose(), "close charge port", pr, (ok2, m2) -> post(r, ok2,
                             ok2 ? "Charge port closed" : m2), true);
                 } else {
-                    sendInfo(Cmd.chargePortOpen(), "open charge port", pr, (ok2, m2) -> post(r, ok2,
-                            ok2 ? "Charge port opened" : m2), true);
+                    sendInfo(Cmd.chargePortOpen(), "open charge port", pr, (ok2, m2) -> {
+                        if (ok2 || !notAllowed(m2)) post(r, ok2, ok2 ? "Charge port opened" : m2);
+                        else main.post(() -> openRefused(pr, r));
+                    }, true);
                 }
             }));
         }, r);
+    }
+
+    private static boolean notAllowed(String msg) {
+        return msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("not allowed");
+    }
+
+    /**
+     * The car said "not allowed" to opening the port. While charging, the cable latch stays
+     * locked: stop the charge (what the Tesla app does), then release. Otherwise it's Tesla's rule
+     * that the car must be in Park and not switched on for driving.
+     */
+    private void openRefused(Progress pr, Client.Result r) {
+        step(pr, "Checking whether it's charging…");
+        infoRequest(com.gerf.dashpad.tesla.CarState.chargeOnlyRequest(), "charge state", NO_WAKE, (ok, msg, payload) -> {
+            com.gerf.dashpad.tesla.CarState.Charge c = ok ? com.gerf.dashpad.tesla.CarState.charge(payload) : null;
+            if (c == null || !c.charging) {
+                post(r, false, "Car won't open the port now. Tesla only allows it in Park with the car "
+                        + "not switched on for driving (nobody pressing the brake in the driver's seat).");
+                return;
+            }
+            AppLog.add("car", "charging, so stopping the charge before releasing the cable");
+            step(pr, "Stopping the charge…");
+            sendInfo(Cmd.chargeStop(), "stop charging", pr, (ok2, m2) -> {
+                if (!ok2) {
+                    post(r, false, "Couldn't stop charging: " + m2);
+                    return;
+                }
+                main.postDelayed(() -> {
+                    step(pr, "Releasing the cable…");
+                    sendInfo(Cmd.chargePortOpen(), "open charge port", pr, (ok3, m3) -> post(r, ok3,
+                            ok3 ? "Charging stopped, cable released" : "Charging stopped, but " + m3), true);
+                }, 2000);
+            }, true);
+        });
     }
 
     /** VCSEC vehicle status (locks, doors, trunk, frunk, charge port); answers while the car sleeps. */

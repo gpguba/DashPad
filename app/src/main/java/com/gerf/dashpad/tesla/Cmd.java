@@ -86,6 +86,11 @@ public final class Cmd {
         return action(62, empty());
     }
 
+    /** ChargingStartStopAction { stop = 5 }. */
+    public static byte[] chargeStop() {
+        return action(6, Pb.w().msg(5, empty()));
+    }
+
     public static byte[] chargePortClose() {
         return action(61, empty());
     }

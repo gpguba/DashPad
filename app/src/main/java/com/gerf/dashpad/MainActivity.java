@@ -74,14 +74,15 @@ public class MainActivity extends Activity {
         Shortcuts.publish(this); // long-press the app icon: charge port shortcuts
         if (missingPermissions().isEmpty()) start();
         else askPermissions();
-        show(getPreferences(MODE_PRIVATE).getInt("tab", 0));
+        show(getPreferences(MODE_PRIVATE).getInt("tab", 1)); // Remote first; the touchpad only runs on its own tab
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // Android drops the HID registration when the app goes to the background; take it back.
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+        // Android drops the HID registration when the app goes to the background; take it back,
+        // but only while the Touchpad tab is open.
+        if (current == 0 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
             HidPad.get(this).start();
         }
     }
@@ -107,7 +108,7 @@ public class MainActivity extends Activity {
 
     private void start() {
         permNote.setVisibility(View.GONE);
-        HidPad.get(this).start();
+        if (current == 0) HidPad.get(this).start();
     }
 
     private void show(int t) {

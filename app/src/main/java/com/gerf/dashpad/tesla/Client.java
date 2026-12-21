@@ -18,7 +18,9 @@ public final class Client {
     public static final int VCSEC = 2, INFOTAINMENT = 3;
     private static final long FLAG_ENCRYPT_RESPONSE = 1 << 1;
     private static final long EXPIRES_MS = 10_000;
-    private static final long REPLY_TIMEOUT_MS = 7_000;
+    private static final long REPLY_TIMEOUT_MS = 7_000; // handshakes: "no reply" means the screen sleeps
+    private static final long COMMAND_TIMEOUT_MS = 10_000;
+    private static final long ACCEPTED_WAIT_MS = 15_000; // after the car says it's working on it
     private static final int MAX_ATTEMPTS = 4;
 
     public interface Link {
@@ -34,6 +36,9 @@ public final class Client {
 
         /** Progress the car reports outside a request, e.g. while adding a key. */
         void notice(boolean ok, boolean done, String message);
+
+        /** The car answered a command after DashPad had stopped waiting: the real outcome. */
+        default void late(boolean ok, String label, String detail) {}
     }
 
     public interface Result {
@@ -55,6 +60,7 @@ public final class Client {
     private final byte[] infoAddress = random(16); // fixed routing address for infotainment
     private final Session[] sessions = new Session[4];
     private final List<Pending> pending = new ArrayList<>();
+    private final java.util.ArrayDeque<Pending> recent = new java.util.ArrayDeque<>(); // for late replies
     private boolean closed;
 
     public Client(EcdhKey key, String vin, Link link, Events ev, ScheduledExecutorService ex) {
@@ -78,6 +84,9 @@ public final class Client {
         byte[] address, uuid, requestId;
         int attempts;
         boolean finished;
+        boolean accepted; // the car sent an OK status: it's doing it, the final word may be slow
+        boolean failedNoReply;
+        long finishedAt;
         ScheduledFuture<?> timer;
 
         Pending(int domain, boolean handshake, byte[] payload, String label, Result result) {
@@ -228,8 +237,10 @@ public final class Client {
         if (!p.quiet) log("TX " + p.label + (p.attempts > 1 ? " (try " + p.attempts + ")" : "") + ", " + out.length + " bytes");
         if (p.timer != null) p.timer.cancel(false);
         p.timer = ex.schedule(() -> {
-            if (pending.contains(p)) fail(p, "No reply from the car");
-        }, REPLY_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (!pending.contains(p)) return;
+            if (p.accepted) succeed(p, "done");
+            else fail(p, "No reply from the car");
+        }, p.handshake ? REPLY_TIMEOUT_MS : COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         link.write(out);
     }
 
@@ -288,6 +299,11 @@ public final class Client {
                     return;
                 } catch (Exception ignored) {
                 }
+            }
+            Pending old = recentMatch(domain, addr, reqUuid);
+            if (old != null) {
+                lateReply(old, m, domain);
+                return;
             }
             log("RX " + domainName(domain) + " message for no waiting request, dropped (fields " + m.fields() + ")");
             return;
@@ -412,12 +428,89 @@ public final class Client {
             if (op == 1) {
                 retry(p, 1000, "car busy");
             } else {
-                // OK / legacy ERROR status: a more specific message follows.
-                log("RX " + p.label + " status " + op + ", waiting for result");
+                // OK / legacy ERROR status: a more specific message follows. On OK the car has
+                // taken the command; give it time (a trunk moving, a car waking) before calling it done.
+                if (op == 0) {
+                    p.accepted = true;
+                    if (p.timer != null) p.timer.cancel(false);
+                    p.timer = ex.schedule(() -> {
+                        if (pending.contains(p)) succeed(p, "done");
+                    }, ACCEPTED_WAIT_MS, TimeUnit.MILLISECONDS);
+                }
+                log("RX " + p.label + " status " + opName(op) + ", waiting for the result");
             }
             return;
         }
         succeed(p, "done");
+    }
+
+    private Pending recentMatch(int domain, byte[] addr, byte[] reqUuid) {
+        long now = System.currentTimeMillis();
+        for (Pending p : recent) {
+            if (now - p.finishedAt > 60_000) continue;
+            if (p.domain != domain || !Arrays.equals(p.address, addr)) continue;
+            if (domain != VCSEC && reqUuid != null && !Arrays.equals(p.uuid, reqUuid)) continue;
+            return p;
+        }
+        return null;
+    }
+
+    /** Decodes a reply that came after we stopped waiting, logs it, and reports the real outcome. */
+    private void lateReply(Pending p, Pb.R m, int domain) {
+        String detail;
+        Boolean ok = null;
+        try {
+            Pb.R st = m.msg(12);
+            int fault = st == null ? 0 : (int) st.u(2);
+            byte[] payload = m.bytes(10);
+            Pb.R sig = m.msg(13);
+            Pb.R gcm = sig == null ? null : sig.msg(9);
+            if (fault != 0) {
+                detail = faultName(fault);
+                ok = false;
+            } else {
+                if (gcm != null && sessions[domain] != null && p.requestId != null) {
+                    payload = sessions[domain].open(domain, gcm.u(2), m.u(52), p.requestId, 0, gcm.bytes(1), payload,
+                            gcm.bytes(3));
+                }
+                if (domain == INFOTAINMENT) {
+                    Pb.R resp = payload == null || payload.length == 0 ? null : Pb.parse(payload);
+                    Pb.R as = resp == null ? null : resp.msg(1);
+                    if (as != null && as.u(1) == 1) {
+                        Pb.R reason = as.msg(2);
+                        String why = reason == null ? null : reason.str(1);
+                        detail = "car said no: " + (why == null || why.isEmpty() ? "unspecified" : why);
+                        ok = false;
+                    } else {
+                        detail = "done";
+                        ok = true;
+                    }
+                } else {
+                    Pb.R v = payload == null || payload.length == 0 ? null : Pb.parse(payload);
+                    Pb.R cs = v == null ? null : v.msg(4);
+                    if (v != null && v.has(46)) {
+                        detail = "car said no (VCSEC error " + genericName((int) v.msg(46).u(1)) + ")";
+                        ok = false;
+                    } else if (cs != null) {
+                        detail = "status " + opName(cs.u(1));
+                        if (cs.u(1) == 0) ok = true;
+                    } else {
+                        detail = "done";
+                        ok = true;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            detail = "unreadable (" + e.getMessage() + ")";
+        }
+        log("RX late reply for " + p.label + ": " + detail);
+        if (ok != null && p.failedNoReply && !p.quiet) ev.late(ok, p.label, detail);
+    }
+
+    private void remember(Pending p) {
+        p.finishedAt = System.currentTimeMillis();
+        recent.addLast(p);
+        while (recent.size() > 12) recent.removeFirst();
     }
 
     private Pending match(int domain, byte[] addr, byte[] reqUuid) {
@@ -434,6 +527,7 @@ public final class Client {
         if (p.timer != null) p.timer.cancel(false);
         if (p.finished) return;
         p.finished = true;
+        remember(p);
         if (!p.quiet) log("OK " + p.label);
         finish(p.result, true, msg);
         if (p.reply != null) p.reply.done(true, msg, p.out);
@@ -444,6 +538,8 @@ public final class Client {
         if (p.timer != null) p.timer.cancel(false);
         if (p.finished) return;
         p.finished = true;
+        p.failedNoReply = msg != null && msg.startsWith("No reply");
+        remember(p);
         if (!p.quiet) log("FAIL " + p.label + ": " + msg);
         finish(p.result, false, msg);
         if (p.reply != null) p.reply.done(false, msg, null);
