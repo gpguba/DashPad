@@ -262,6 +262,7 @@ func (c *car) handle(buf []byte) {
 					ChargingState:        &carserver.ChargeState_ChargingState{Type: &carserver.ChargeState_ChargingState_Charging{Charging: &carserver.Void{}}},
 					OptionalBatteryLevel: &carserver.ChargeState_BatteryLevel{BatteryLevel: 78},
 					OptionalBatteryRange: &carserver.ChargeState_BatteryRange{BatteryRange: 256.3},
+					OptionalChargePortDoorOpen: &carserver.ChargeState_ChargePortDoorOpen{ChargePortDoorOpen: true},
 				}
 			}
 			if gvd.GetGetLocationState() != nil {

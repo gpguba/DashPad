@@ -18,10 +18,10 @@ import com.gerf.dashpad.tesla.Cmd;
 public class WidgetJob extends JobService {
     static final String RENDER = "render", REFRESH = "refresh", POLL = "poll", LOCK = "lock", UNLOCK = "unlock",
             TRUNK_OPEN = "trunk_open", TRUNK_CLOSE = "trunk_close", FRUNK_OPEN = "frunk_open",
-            PORT_OPEN = "port_open", PORT_CLOSE = "port_close", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off",
+            PORT_OPEN = "port_open", PORT_CLOSE = "port_close", PORT_RELEASE = "port_release", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off",
             SENTRY_TOGGLE = "sentry_toggle";
     private static final String[] ALL = {REFRESH, POLL, LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, FRUNK_OPEN,
-            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF, SENTRY_TOGGLE};
+            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF, SENTRY_TOGGLE, PORT_RELEASE};
     private static final int POLL_ID = 4100, RENDER_ID = 4101, RUN_BASE = 4200;
     private static final long POLL_MS = 30 * 60_000;
 
@@ -113,7 +113,8 @@ public class WidgetJob extends JobService {
                 car.send(Client.VCSEC, Cmd.trunkOpen(), "open trunk", after);
                 break;
             case TRUNK_CLOSE:
-                car.send(Client.VCSEC, Cmd.trunkClose(), "close trunk", after);
+                // Tesla's own client toggles the trunk with MOVE; it closes a powered tailgate.
+                car.send(Client.VCSEC, Cmd.trunkOpen(), "close trunk (move)", after);
                 break;
             case FRUNK_OPEN:
                 car.send(Client.VCSEC, Cmd.frunkOpen(), "open frunk", after);
@@ -123,6 +124,10 @@ public class WidgetJob extends JobService {
                 break;
             case PORT_CLOSE:
                 car.chargePort(Car.CP_CLOSE, null, after);
+                break;
+            case PORT_RELEASE:
+                // Charge port "open" with a cable in unlatches the cable.
+                car.chargePort(Car.CP_OPEN, null, after);
                 break;
             case SENTRY_TOGGLE:
                 toggleSentry(c, car, params);
@@ -182,6 +187,7 @@ public class WidgetJob extends JobService {
             case FRUNK_OPEN: return "Frunk open ✓";
             case PORT_OPEN: return "Port open ✓";
             case PORT_CLOSE: return "Port closed ✓";
+            case PORT_RELEASE: return "Cable released ✓";
             case SENTRY_ON: return "Sentry on ✓";
             case SENTRY_OFF: return "Sentry off ✓";
             default: return "Done ✓";

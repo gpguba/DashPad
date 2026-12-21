@@ -30,6 +30,12 @@ final class CarStatus {
         return CarState.isOpen(p(c).getInt(which, 0));
     }
 
+    /** A charging cable is in, per a reading from the last 30 minutes. */
+    static boolean plugged(Context c) {
+        SharedPreferences s = p(c);
+        return s.getInt("plugged", -1) == 1 && System.currentTimeMillis() - s.getLong("pluggedAt", 0) < 30 * 60_000;
+    }
+
     static void setBusy(Context c, String what) {
         p(c).edit().putString("busy", what).putLong("busyAt", System.currentTimeMillis()).apply();
     }
@@ -109,6 +115,7 @@ final class CarStatus {
             e.putInt("sentry", ch.sentry).putLong("sentryAt", System.currentTimeMillis());
             any = true;
         }
+        if (ch.plugged >= 0) e.putInt("plugged", ch.plugged).putLong("pluggedAt", System.currentTimeMillis());
         if (ch.battery >= 0) {
             e.putInt("battery", ch.battery).putBoolean("charging", ch.charging)
                     .putInt("rangeKm", ch.rangeMiles >= 0 ? Math.round(ch.rangeMiles * 1.609344f) : -1)

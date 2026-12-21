@@ -69,7 +69,9 @@ public class CarWidget extends AppWidgetProvider {
                 confirmThen(c, WidgetJob.FRUNK_OPEN, "Opening frunk…");
                 break;
             case A_PORT:
-                if (CarStatus.open(c, "chargePort")) start(c, WidgetJob.PORT_CLOSE, "Closing port…");
+                // Like the Tesla app: with a cable in, the port button releases the cable.
+                if (CarStatus.plugged(c)) start(c, WidgetJob.PORT_RELEASE, "Releasing cable…");
+                else if (CarStatus.open(c, "chargePort")) start(c, WidgetJob.PORT_CLOSE, "Closing port…");
                 else start(c, WidgetJob.PORT_OPEN, "Opening port…");
                 break;
             case A_SENTRY:
@@ -184,8 +186,10 @@ public class CarWidget extends AppWidgetProvider {
 
         // icons: white = on / open / locked, grey = off / closed, faint = not known yet
         int sentry = s.getInt("sentry", -1);
-        icon(v, R.id.i_port, has ? CarState.isOpen(s.getInt("chargePort", 0)) : null, false,
-                "Charge port " + (CarState.isOpen(s.getInt("chargePort", 0)) ? "open" : "closed"));
+        boolean plugged = CarStatus.plugged(c);
+        boolean portOpen = CarState.isOpen(s.getInt("chargePort", 0));
+        icon(v, R.id.i_port, has ? (portOpen || plugged) : null, false,
+                plugged ? "Charge cable connected" : "Charge port " + (portOpen ? "open" : "closed"));
         icon(v, R.id.i_sentry, sentry < 0 ? null : sentry == 1, false, "Sentry Mode " + (sentry == 1 ? "on" : "off"));
         if (sentry == 1) v.setInt(R.id.i_sentry, "setColorFilter", RED); // Sentry on: red, like the car
         v.setImageViewResource(R.id.i_lock, has && !locked ? R.drawable.ic_w_unlock : R.drawable.ic_w_lock);

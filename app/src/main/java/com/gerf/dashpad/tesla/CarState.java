@@ -66,6 +66,8 @@ public final class CarState {
         public boolean charging;
         public float rangeMiles = -1;
         public int sentry = -1; // -1 unknown, 0 off, 1 on
+        public int plugged = -1; // -1 unknown, 0 no cable, 1 cable in (NoPower/Starting/Charging/Complete/Stopped)
+        public int portDoorOpen = -1; // -1 unknown, 0 closed, 1 open
         public double lat = Double.NaN, lon = Double.NaN; // car's GPS position
     }
 
@@ -116,6 +118,9 @@ public final class CarState {
                 if (cs.has(114)) c.battery = (int) cs.u(114);
                 Pb.R st = cs.msg(1);
                 c.charging = st != null && (st.has(5) || st.has(4)); // Charging or Starting
+                if (st != null && (st.has(2) || st.has(3) || st.has(4) || st.has(5) || st.has(6) || st.has(7)))
+                    c.plugged = st.has(2) ? 0 : 1; // Disconnected = no cable
+                if (cs.has(127)) c.portDoorOpen = cs.u(127) != 0 ? 1 : 0;
                 if (cs.has(111)) c.rangeMiles = Float.intBitsToFloat((int) cs.u(111));
             }
             return c;
