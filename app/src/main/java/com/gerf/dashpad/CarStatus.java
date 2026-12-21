@@ -260,6 +260,30 @@ final class CarStatus {
     }
 
     /**
+     * Body status only (locks, doors, trunk, frunk, port): VCSEC answers while the car sleeps and
+     * this never wakes it. Used for the quick re-checks after the trunk or frunk moves.
+     * Returns the reading (null if the car didn't answer) through {@code done}.
+     */
+    static void refreshBody(Context ctx, java.util.function.Consumer<CarState.Body> done) {
+        Context c = ctx.getApplicationContext();
+        Car.get(c).vehicleStatus((ok, msg, payload) -> {
+            CarState.Body b = ok ? CarState.body(payload) : null;
+            if (b != null) {
+                SharedPreferences s = p(c);
+                boolean changed = s.getInt("lock", -9) != b.lock || s.getInt("trunk", -9) != b.trunk
+                        || s.getInt("frunk", -9) != b.frunk || s.getInt("chargePort", -9) != b.chargePort;
+                s.edit().putInt("lock", b.lock).putInt("trunk", b.trunk).putInt("frunk", b.frunk)
+                        .putInt("chargePort", b.chargePort).putBoolean("doorOpen", b.anyDoorOpen())
+                        .putLong("statusAt", System.currentTimeMillis()).apply();
+                if (changed) AppLog.add("widget", "status now lock=" + b.lock + " trunk=" + b.trunk
+                        + " frunk=" + b.frunk + " port=" + b.chargePort);
+                CarWidget.updateAll(c);
+            }
+            if (done != null) done.accept(b);
+        });
+    }
+
+    /**
      * Reads the car's body status (works while it sleeps) and, if it's awake or {@code wake} and
      * the battery reading is old, the battery. {@code report}: show failures on the widget.
      */

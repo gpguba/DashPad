@@ -3,7 +3,7 @@ from PIL import Image, ImageFilter
 src = Image.open('/mnt/user-data/uploads/00dde51c-image.jpg').convert('L')
 UP = 8
 out = {}
-for name, (x0, y0, x1, y1) in {'frunk': (815, 68, 888, 136), 'trunk': (1044, 68, 1116, 136)}.items():
+for name, (x0, y0, x1, y1) in {'trunk': (815, 68, 888, 136), 'frunk': (1044, 68, 1116, 136)}  # 4th icon = trunk, 5th = frunk.items():
     crop = src.crop((x0, y0, x1, y1))
     big = crop.resize((crop.width * UP, crop.height * UP), Image.BICUBIC).filter(ImageFilter.GaussianBlur(UP * 0.35))
     a = np.array(big).astype(float)
@@ -12,7 +12,7 @@ for name, (x0, y0, x1, y1) in {'frunk': (815, 68, 888, 136), 'trunk': (1044, 68,
     plist = bm.trace(turdsize=40, alphamax=1.0, opticurve=True, opttolerance=0.2)
     # map traced pixel coords -> 24-unit viewport, same scale as the lock (54 px tall -> 18.5 units)
     s = 1 / (2.92 * UP)
-    left = {'frunk': 821, 'trunk': 1050}[name]  # icon's left edge in the screenshot
+    left = {'trunk': 821, 'frunk': 1050}[name]  # icon's left edge in the screenshot
     bx0, by0 = (left - x0) * UP, (75.5 - y0) * UP
     X = lambda x: (x - bx0) * s + 1.55
     Y = lambda y: (y - by0) * s + 2.9

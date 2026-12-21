@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.PersistableBundle;
 
+import com.gerf.dashpad.tesla.CarState;
 import com.gerf.dashpad.tesla.Client;
 import com.gerf.dashpad.tesla.Cmd;
 
@@ -19,9 +20,13 @@ public class WidgetJob extends JobService {
     static final String RENDER = "render", REFRESH = "refresh", POLL = "poll", LOCK = "lock", UNLOCK = "unlock",
             TRUNK_OPEN = "trunk_open", TRUNK_CLOSE = "trunk_close", FRUNK_OPEN = "frunk_open",
             PORT_OPEN = "port_open", PORT_CLOSE = "port_close", PORT_RELEASE = "port_release", SENTRY_ON = "sentry_on", SENTRY_OFF = "sentry_off",
-            SENTRY_TOGGLE = "sentry_toggle";
+            SENTRY_TOGGLE = "sentry_toggle", WATCH = "watch";
     private static final String[] ALL = {REFRESH, POLL, LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, FRUNK_OPEN,
-            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF, SENTRY_TOGGLE, PORT_RELEASE};
+            PORT_OPEN, PORT_CLOSE, SENTRY_ON, SENTRY_OFF, SENTRY_TOGGLE, PORT_RELEASE, WATCH};
+    /** After the trunk or frunk moves: re-check every 5 s while either is open, for up to 2.5 min. */
+    private static final long WATCH_EVERY_MS = 5_000, WATCH_FOR_MS = 150_000;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile boolean stopped;
     private static final int POLL_ID = 4100, RENDER_ID = 4101, RUN_BASE = 4200;
     private static final long POLL_MS = 30 * 60_000;
 
@@ -96,11 +101,27 @@ public class WidgetJob extends JobService {
             return true;
         }
         AppLog.add("widget", "button: " + act);
+        if (WATCH.equals(act)) {
+            CarStatus.refreshBody(c, b -> {
+                boolean open = b != null && CarState.isOpen(b.frunk);
+                CarStatus.setMessage(c, b != null, b == null ? "No reply"
+                        : open ? "Frunk closes by hand" : "Frunk closed ✓");
+                CarWidget.updateAll(c);
+                if (open) watch(c, car, params, System.currentTimeMillis());
+                else finish(car, params);
+            });
+            return true;
+        }
+        boolean moves = TRUNK_OPEN.equals(act) || TRUNK_CLOSE.equals(act) || FRUNK_OPEN.equals(act);
         Car.Quiet after = (ok, msg) -> {
             CarStatus.setMessage(c, ok, ok ? done(act) : msg);
             CarWidget.updateAll(c);
-            // Read back the new state (no wake), then finish.
-            CarStatus.refresh(c, false, false, (ok2, m2) -> finish(car, params));
+            // Read back the new state (no wake). After the trunk or frunk, keep checking every 5 s
+            // while it's open or moving, so the icon follows it closing (by motor or by hand).
+            CarStatus.refresh(c, false, false, (ok2, m2) -> {
+                if (moves) watch(c, car, params, System.currentTimeMillis());
+                else finish(car, params);
+            });
         };
         switch (act) {
             case LOCK:
@@ -172,6 +193,27 @@ public class WidgetJob extends JobService {
         });
     }
 
+    private void watch(Context c, Car car, JobParameters params, long since) {
+        handler.postDelayed(() -> {
+            if (stopped) return;
+            CarStatus.refreshBody(c, b -> {
+                if (stopped) return;
+                boolean busy = b != null && (moving(b.trunk) || moving(b.frunk));
+                boolean timeUp = System.currentTimeMillis() - since > WATCH_FOR_MS;
+                if (busy && !timeUp) watch(c, car, params, since);
+                else {
+                    if (b != null) AppLog.add("widget", busy ? "stopped re-checking (still open)"
+                            : "trunk and frunk closed");
+                    finish(car, params);
+                }
+            });
+        }, WATCH_EVERY_MS);
+    }
+
+    private static boolean moving(int closure) {
+        return CarState.isOpen(closure) || closure == Cmd.CLOSURE_CLOSING;
+    }
+
     /** Let go of the car's BLE link unless the app is on screen using it. */
     private void finish(Car car, JobParameters params) {
         car.releaseIfUnused();
@@ -196,6 +238,8 @@ public class WidgetJob extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        stopped = true;
+        handler.removeCallbacksAndMessages(null);
         return false;
     }
 }

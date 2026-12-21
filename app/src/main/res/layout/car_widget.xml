@@ -120,17 +120,6 @@
         android:src="@drawable/ic_w_lock" />
 
     <ImageView
-        android:id="@+id/i_frunk"
-        android:layout_width="0dp"
-        android:layout_height="44dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_icon_idle"
-        android:contentDescription="Frunk"
-        android:padding="9dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_w_frunk" />
-
-    <ImageView
         android:id="@+id/i_trunk"
         android:layout_width="0dp"
         android:layout_height="44dp"
@@ -140,6 +129,17 @@
         android:padding="9dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_w_trunk" />
+
+    <ImageView
+        android:id="@+id/i_frunk"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_icon_idle"
+        android:contentDescription="Frunk"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_w_frunk" />
 </LinearLayout>
 
     <!-- Time since the last reading, bottom-right corner (ticks by itself) -->

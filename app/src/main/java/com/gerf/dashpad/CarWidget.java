@@ -66,7 +66,9 @@ public class CarWidget extends AppWidgetProvider {
                 else confirmThen(c, WidgetJob.TRUNK_OPEN, "Opening trunk…");
                 break;
             case A_FRUNK:
-                confirmThen(c, WidgetJob.FRUNK_OPEN, "Opening frunk…");
+                // A frunk only closes by hand: when it's open, a tap re-checks it instead.
+                if (CarStatus.open(c, "frunk")) start(c, WidgetJob.WATCH, "Checking frunk…");
+                else confirmThen(c, WidgetJob.FRUNK_OPEN, "Opening frunk…");
                 break;
             case A_PORT:
                 // Like the Tesla app: with a cable in, the port button releases the cable.
